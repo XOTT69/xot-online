@@ -15,29 +15,65 @@ def msx(path):
     if path=='/msx/start.json':
         return dict(name='XOT Cinema',version='1.0.0',parameter='menu:'+BASE+'/msx/menu.json')
     return dict(headline='XOT Cinema',action=dest,menu=[dict(label='XOT Cinema',action=dest)])
+from urllib.error import HTTPError
+import gzip
+CATALOG='https://cinemeta-catalogs.strem.io/top/catalog/'
+LEGACY='https://v3-cinemeta.strem.io/catalog/'
+def report(exc):
+    cause=getattr(exc,'reason',None)
+    return type(exc).__name__+' '+str(getattr(exc,'code',''))+' '+(type(cause).__name__ if cause else '')
+def allowed(url):
+    u=urlsplit(url)
+    return u.scheme=='https' and u.netloc in ('cinemeta-catalogs.strem.io','v3-cinemeta.strem.io','cinemeta-live.strem.io','cinemeta-search.strem.io','cinemeta.strem.io') and '/catalog/' in u.path
+class CatalogRedirect(HTTPRedirectHandler):
+    max_redirections=4
+    def redirect_request(self,req,fp,code,msg,headers,newurl):
+        if not allowed(newurl):return None
+        return super().redirect_request(req,fp,code,msg,headers,newurl)
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args):return None
 def fetch(url):
     local=url.startswith(LOCAL+'/lite/')
-    if not local and not url.startswith('https://v3-cinemeta.strem.io/catalog/'):raise ValueError()
+    if not local and not allowed(url):raise ValueError()
     headers={'User-Agent':'XOTCinema/1.0','Accept-Encoding':'identity'}
     if local:headers.update({'Host':'127.0.0.1:19118','X-Forwarded-Proto':'http'})
-    with build_opener(NoRedirect).open(Request(url,headers=headers),timeout=38 if local else 10) as r:
-        return r.read(3000000).decode('utf8','replace')
+    with build_opener(NoRedirect if local else CatalogRedirect).open(Request(url,headers=headers),timeout=42 if local else 9) as r:
+        if r.headers.get('Content-Encoding','').lower()=='gzip':
+            with gzip.GzipFile(fileobj=r) as f: raw=f.read(5000001)
+        else:raw=r.read(5000001)
+        if len(raw)>5000000:raise OverflowError()
+        return raw.decode('utf-8-sig','replace')
 @functools.lru_cache(maxsize=64)
 def catalog(kind,q,slot):
     if kind not in ('movie','series'):raise ValueError()
     suffix='/search='+quote(q,safe='') if q else ''
-    data=json.loads(fetch('https://v3-cinemeta.strem.io/catalog/'+kind+'/top'+suffix+'.json'))
-    return [dict(type=kind,id=m['id'],title=m['name'],year=str(m.get('releaseInfo') or '')[:4],
-        poster=m.get('poster') or '',rating=m.get('imdbRating') or '',genre=' · '.join((m.get('genres') or [])[:2]))
-        for m in data['metas'][:60] if m.get('name') and re.fullmatch(r'tt\d+',m.get('id',''))]
+    path=kind+'/top'+suffix+'.json'
+    for base in ((LEGACY,CATALOG) if q else (CATALOG,LEGACY)):
+        try:
+            metas=json.loads(fetch(base+path))['metas']
+            if not isinstance(metas,list):raise TypeError()
+            items=[]
+            for m in metas:
+                if not isinstance(m,dict):continue
+                imdb=next((v for v in (m.get('imdb_id'),m.get('id')) if isinstance(v,str) and re.fullmatch(r'tt\d+',v)),None)
+                if not imdb or not m.get('name'):continue
+                genres=m.get('genres') or m.get('genre') or []
+                year=re.search(r'\d{4}',str(m.get('releaseInfo') or m.get('year') or ''))
+                items.append(dict(type=kind,id=imdb,title=m['name'],year=year.group() if year else '',
+                    poster=m.get('poster') or '',rating=m.get('imdbRating') or '',
+                    genre=' · '.join(map(str,genres[:2])) if isinstance(genres,list) else str(genres)))
+                if len(items)==60:break
+            if items or (q and not metas):return items
+            raise ValueError('No usable metadata')
+        except Exception as e:
+            print('Catalog error',kind,urlsplit(base).hostname,report(e),flush=True)
+    raise RuntimeError('Catalog unavailable')
 links=collections.OrderedDict()
 lock=threading.Lock()
 def option(label,url,play=False):
     if not isinstance(url,str) or not url:return None
     u=urlsplit(url)
-    if u.netloc in ('127.0.0.1:19118','localhost:19118','') and re.fullmatch(r'/lite/[\w./-]+',u.path) and '..' not in u.path:
+    if u.netloc in ('127.0.0.1:19118','localhost:19118','127.0.0.1:9118','localhost:9118','') and re.fullmatch(r'/lite/[\w./-]+',u.path) and '..' not in u.path:
         key=secrets.token_hex(16)
         with lock:
             if len(links)>=5000:links.popitem(last=False)
@@ -52,11 +88,13 @@ def sources(d):
     params=dict(title=name,original_title=name,serial=int(d.get('type')=='series'),year=int(d.get('year') or 0))
     if re.fullmatch(r'tt\d+',imdb):params.update(imdb_id=imdb,id=imdb)
     data=json.loads(fetch(LOCAL+'/lite/events?'+urlencode(params)))
+    if not isinstance(data,list):raise TypeError()
     result=[]
     for x in sorted(data,key=lambda x:x.get('show') is False):
         if x.get('rch'):continue
         item=option((x.get('name') or x.get('balanser') or 'Джерело')+(' · перевірити' if x.get('show') is False else ''),x.get('url'))
         if item:result.append(item)
+    if not result:print('Sources error count',len(data),'rch',sum(bool(x.get('rch')) for x in data),flush=True)
     return result
 def expand(x,label):
     result=[]
@@ -143,7 +181,9 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path=='/sources':result=sources(d)
             elif self.path=='/open':result=resolve(d['key'])
             else:return self.send({},404)
-        except Exception:return self.send({},502)
+        except Exception as e:
+            print('Gateway error',self.path if self.path in ('/sources','/catalog','/open') else 'other',report(e),flush=True)
+            return self.send({'error':type(e).__name__},502)
         finally:jobs.release()
         self.send(result)
 if __name__=='__main__':
