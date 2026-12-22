@@ -9,7 +9,7 @@ h2{font-size:1.48em;letter-spacing:-.04em;margin:1em 0 .2em}.spot{position:relat
 .spot img{position:absolute;right:0;top:0;width:35%;height:100%;object-fit:cover;object-position:50% 30%;mask-image:linear-gradient(90deg,transparent,#000 40%)}
 .spot h1{font-size:2.4em;line-height:1.04;margin:.36em 0}.spot small{color:#7debd8;letter-spacing:.08em}
 @media(max-width:760px){.shelf .tile{width:31vw}.shelf .cover{height:44vw}.spot h1{font-size:1.6em}}
-</style>
+.voices{display:flex;flex-wrap:wrap;margin:1em 0}.voices button{max-width:100%;text-align:left}.ua{border:2px solid #5edcc7}.episode{min-width:11em;text-align:left}.ratings{color:#ffe48e}header{position:relative}button{overflow-wrap:anywhere}.shelf .tile{overflow:hidden}select{background:#1b2839;color:white;padding:.6em;border-radius:.5em;font:inherit}select:focus{outline:3px solid #72f2d8}</style>
 <header><b><span>XOT</span> Cinema</b></header><main></main><video hidden playsinline controls></video><div id="msg"></div>
 <script>
 var main=document.querySelector('main'),nav=document.querySelector('header'),video=document.querySelector('video'),msg=document.querySelector('#msg'),stack=[],serial=0,tab=0,playing=null,notice,focusBefore,rows=[],current,cache={};
@@ -60,7 +60,15 @@ function home(i){reset();stack=[];tab=i;current=null;var bs=nav.querySelectorAll
  page=0;genre='';sort='top';query='';visited=false;
  if(i<2){var filters=el('div','',main,'filters');var chosen;
  [['Популярне','','top'],['Новинки','','year'],['Топ IMDb','','imdbRating'],['Бойовики','Action'],['Комедії','Comedy'],['Драми','Drama'],['Фантастика','Sci-Fi'],['Мультфільми','Animation'],['Трилери','Thriller'],['Жахи','Horror'],['Пригоди','Adventure'],['Сімейні','Family'],['Детективи','Mystery'],['Документальні','Documentary']].forEach(function(f,j){
- var b=btn(f[0],function(){chosen.className='';chosen=b;b.className='active';genre=f[1];sort=f[2]||'top';load('')},filters);if(!j){chosen=b;b.className='active'}})}
+ var b=btn(f[0],function(){if(yr)yr.textContent='За роком ▾';chosen.className='';chosen=b;b.className='active';genre=f[1];sort=f[2]||'top';load('')},filters);if(!j){chosen=b;b.className='active'}})}
+ if(i<2){
+ var yr=btn('За роком ▾',function(){
+  var box=el('div', '',filters);yr.hidden=true;
+  function yearButton(y){btn(String(y),function(){sort='year';genre=String(y);yr.textContent='Рік · '+y;yr.hidden=false;box.remove();yr.focus();load('')},box)}
+  var now=new Date().getFullYear();
+  for(var y=now;y>=1900;y--)yearButton(y);
+  btn('Закрити',function(){box.remove();yr.hidden=false;yr.focus()},box);box.firstChild.focus()
+ },filters)}
  if(i===4){btn('Перегляд',function(){visited=false;draw(read('hist'))});btn('Відкриті картки',function(){visited=true;draw(read('recent'))})}
  if(i===5){var top=preferences();el('p',top.length?'За жанрами з твоєї історії та обраного':'Популярні фільми та серіали. Додай улюблені до обраного для персоналізації.')}
  rows=el('div','',main,'row');pager=el('div','',main,'paging');
@@ -68,29 +76,50 @@ function home(i){reset();stack=[];tab=i;current=null;var bs=nav.querySelectorAll
 var page=0,genre='',sort='top',pager,query='',visited=false;
 function remember(k,m){var a=read(k).filter(function(x){return id(x)!==id(m)});a.unshift(m);save(k,a)}
 function preferences(){var scores={};['fav','hist','recent'].forEach(function(k,i){read(k).slice(0,20).forEach(function(m){(m.genre||'').split(' · ').forEach(function(g){if(/^[A-Za-z -]+$/.test(g))scores[g]=(scores[g]||0)+[4,3,1][i]})})});return Object.keys(scores).sort(function(a,b){return scores[b]-scores[a]})}
-function load(q,n){page=n||0;query=q;var token=++serial,types=q||tab===5?['movie','series']:[tab?'series':'movie'],prefs=preferences();rows.innerHTML='';pager.innerHTML='';rows.textContent='Завантаження…';
+function load(q,n,append){page=n||0;query=q;var token=++serial,types=q||tab===5?['movie','series']:[tab?'series':'movie'],prefs=preferences();pager.innerHTML='';if(!append)rows.textContent='Завантаження…';else pager.textContent='Завантаження…';
  var requests=types.map(function(type,j){return {type:type,q:q,sort:sort,genre:tab===5?(prefs[(page+j)%prefs.length]||''):genre,skip:page*50}});
  Promise.all(requests.map(function(d){var key=JSON.stringify(d);return cache[key]||api('catalog',d).then(function(a){if(!q){if(Object.keys(cache).length>12)cache={};cache[key]=a}return a}).catch(function(){return null})})).then(function(groups){
  if(token!==serial)return;var list=[],seen={};if(tab===5)read('hist').forEach(function(x){seen[id(x)]=true});
  for(var j=0;j<60;j++)groups.forEach(function(a){if(a&&a[j]&&!seen[id(a[j])]){list.push(a[j]);seen[id(a[j])]=true}});
- draw(list);if(!list.length&&groups.indexOf(null)>=0)rows.textContent='Каталог недоступний. ';
+ pager.innerHTML='';var prevCount=rows.children.length;
+ if(append){var old=Array.prototype.map.call(rows.children,function(t){return t.movieId});list=list.filter(function(m){return old.indexOf(id(m))<0})}
+ draw(list,null,append);if(!append&&!list.length&&groups.indexOf(null)>=0)rows.textContent='Каталог недоступний. ';
  if(q)types.forEach(function(type){btn('Шукати «'+q+'» · '+(type==='series'?'серіал':'фільм'),function(){detail({title:q,type:type})},rows)});
  if(!list.length)btn('Оновити',function(){load(q,page)},rows);
  function go(n){load(q,n);window.scrollTo(0,0)}
- if(page)btn('‹ Попередня',function(){go(page-1)},pager);
+ if(page&&!append)btn('‹ Попередня',function(){go(page-1)},pager);
  if(list.length||page)el('small','Сторінка '+(page+1),pager);
- if(list.length&&groups.some(function(a){return a&&a.length>=50})&&page<1000)btn('Наступна ›',function(){go(page+1)},pager,'go');
+ if(list.length&&groups.some(function(a){return a&&a.length>=50})&&page<1000){
+ if(!q&&rows.children.length<150)btn('Показати ще',function(){load(q,page+1,true)},pager,'go');
+ btn('Наступна ›',function(){go(page+1)},pager)}
+ if(append&&rows.children[prevCount]){rows.children[prevCount].focus();return}
  if((page||document.activeElement===document.body)&&rows.children.length)rows.children[0].focus()
  }) }
 function gridTarget(){return rows}
-function draw(list,target){var rows=target||gridTarget();rows.innerHTML='';if(!list.length)el('p',tab===3?'Додай фільм або серіал до обраного.':tab===4?'Тут з’являться переглянуті відео.':'Нічого не знайдено. ',rows);
+var detailMemo={},ratingQueue=[],pendingRatings=0;
+function enrich(m,done){
+ if(!m.id)return;
+ if(!detailMemo[m.id])detailMemo[m.id]=api('meta',{type:m.type,id:m.id}).catch(function(){delete detailMemo[m.id];return {}});
+ detailMemo[m.id].then(function(d){if(d.rating)m.rating=d.rating;if(d.language)m.language=d.language;done()})
+}
+function fillRating(){
+ if(pendingRatings>=2||!ratingQueue.length)return;
+ var v=ratingQueue.shift();if(!v[1].isConnected)return fillRating();
+ pendingRatings++;enrich(v[0],function(){pendingRatings--;v[1].textContent=v[0].rating?'IMDb ★ '+v[0].rating:'IMDb —';fillRating()})
+}
+var ratingObserver=typeof IntersectionObserver==='undefined'?null:new IntersectionObserver(function(entries){
+ entries.forEach(function(e){if(e.isIntersecting){ratingObserver.unobserve(e.target);ratingQueue.push([e.target.movie,e.target]);fillRating()}})
+});
+function draw(list,target,append){var rows=target||gridTarget();if(!append)rows.innerHTML='';if(!list.length)el('p',tab===3?'Додай фільм або серіал до обраного.':tab===4?'Тут з’являться переглянуті відео.':'Нічого не знайдено. ',rows);
  list.forEach(function(m){var b=btn('',function(){detail(m)},rows,'tile'),cover=el('div','',b,'cover');
  if(/^https:\/\//.test(m.poster)){var img=el('img','',cover);img.loading='lazy';img.onerror=function(){cover.textContent='XOT'};img.src=m.poster}else cover.textContent='XOT';
- el('strong',m.title,b);el('small',[m.type==='series'?'Серіал':'Фільм',m.year,m.rating?'★ '+m.rating:'',m.at?Math.floor(m.at/60)+' хв':''].filter(Boolean).join(' · '),b);if(m.duration){var fill=el('div','',el('div','',b,'bar'));fill.style.width=Math.min(100,100*m.at/m.duration)+'%'}})}
+ b.movieId=id(m);el('strong',m.title,b);
+ if(!m.rating&&m.id&&ratingObserver){var badge=el('small','IMDb …',b,'ratings');badge.movie=m;ratingObserver.observe(badge)}
+ el('small',[m.type==='series'?'Серіал':'Фільм',m.year,m.rating?'IMDb ★ '+m.rating:'',m.at?Math.floor(m.at/60)+' хв':''].filter(Boolean).join(' · '),b);if(m.duration){var fill=el('div','',el('div','',b,'bar'));fill.style.width=Math.min(100,100*m.at/m.duration)+'%'}})}
 function push(){stack.push([main,document.activeElement,window.scrollY]);var n=document.createElement('main');main.parentNode.replaceChild(n,main);main=n;reset();btn('‹ Назад',back).focus()}
 function back(){if(playing)return stop();if(!stack.length){var b=nav.querySelector('.active');if(b&&document.activeElement!==b){b.focus();return}if(b)history.back();return}
  serial++;var frame=stack.pop();main.parentNode.replaceChild(frame[0],main);main=frame[0];if(main.resumeChecks)main.resumeChecks();frame[1].focus();window.scrollTo(0,frame[2]);if(!stack.length&&tab===3)home(tab);else if(!stack.length&&tab===4)draw(read(visited?"recent":"hist"))}
-function detail(m){remember('recent',m);current=m;push();el('h1',m.title);el('p',[m.year,m.genre,m.rating?'★ '+m.rating:''].filter(Boolean).join(' · '));
+function detail(m){remember('recent',m);current=m;push();el('h1',m.title);var details=el('p');function info(){details.textContent=[m.year,m.genre,m.rating?'IMDb ★ '+m.rating:'IMDb —'].filter(Boolean).join(' · ')}info();if(!m.rating||!m.language)enrich(m,info);
  btn('Знайти джерела',function(){options('sources',m,[])},main,'go').focus();
  var resume=read('hist').filter(function(x){return id(x)===id(m)})[0];
  if(resume&&resume.track&&resume.at>5&&(!resume.duration||resume.duration-resume.at>15)){
@@ -134,10 +163,10 @@ function checkedSources(list,token,status){
   if(token!==serial)return;
   status.textContent=(index-active<limit?'Перевіряємо джерела · '+(index-active)+' / '+limit:'Перевірено · '+limit)+'     •     З посиланням · '+ok.length;
   if(index===limit&&!active){
-   if(ok.length<3&&!retried&&current.id){
+   if(!retried&&current.id&&!ok.some(function(v){return v.label.indexOf('· UA')>=0})){
     retried=true;active++;status.textContent='Додатковий пошук за назвою…';
     api('sources',{title:current.title,type:current.type}).then(function(more){
-     more.forEach(function(item){if(!ok.some(function(v){return v.label.split(' · перевірити')[0]===item.label.split(' · перевірити')[0]}))list.push(item)});
+     more.forEach(function(item){if((/UA|Ukr|BamBoo/i.test(item.label)||ok.length<3)&&!ok.some(function(v){return v.label.split(' · перевірити')[0]===item.label.split(' · перевірити')[0]}))list.push(item)});
      limit=list.length
     }).catch(function(){}).then(function(){active--;pump()});return
    }
@@ -166,12 +195,35 @@ function options(path,data,trail,route,menus){
 
  if(route&&route.length){var match=list.filter(function(x){return x.label===route[0]})[0];if(match){if(match.src){btn('Продовжити',function(){play(match,trail)});return play(match,trail)}if(route.length>1)return options('open',{key:match.key},trail.concat(match.label),route.slice(1))}toast('Вибери джерело ще раз')}
  if(path==='sources')return checkedSources(list.slice(),token,status);
- list.forEach(function(x,i){var b=btn(x.label,function(){if(x.src)play(x,trail);else options('open',{key:x.key},trail.concat(x.label),null,menus)},main,'option');if(!i)b.focus()})}).catch(function(e){if(token===serial){status.textContent=e.message;btn('Повернутися до вибору',back).focus()}})}
+ function uk(x){return /Ukr|\+UA|UATeam|Україн|Украин|НеЗупиняй|\bUA\b/i.test(x.label)}
+ var voices=list.filter(function(x){return x.button}),items=list.filter(function(x){return !x.button});
+ function showChoice(x,i,group,cls){
+ var label=x.label.replace('По умолчанию','Відтворити').replace(/^(\d+) сезон$/,'Сезон $1').replace(/^S(\d+) E(\d+) · \d+ серия/,'Сезон $1 · Серія $2');
+ var b=btn((uk(x)?'UA  ·  ':'')+label,function(){if(x.src)play(x,trail);else options('open',{key:x.key},trail.concat(x.label),null,menus)},group,cls+(uk(x)?' ua':''));
+ if(!i)b.focus()
+ }
+ if(voices.length){el('h2','Озвучення');var group=el('div','',main,'voices');voices.sort(function(a,b){return Number(uk(b))-Number(uk(a))}).forEach(function(x,i){showChoice(x,i,group,'voice')})}
+ if(items.some(function(x){return x.episode}))el('h2','Серії');
+ items.forEach(function(x,i){showChoice(x,i+voices.length,main,x.episode?'episode':'option')})}).catch(function(e){if(token===serial){status.textContent=e.message;btn('Повернутися до вибору',back).focus()}})}
 function progress(){if(!playing||!video.currentTime)return;var h=read('hist').filter(function(x){return id(x)!==id(current)});h.unshift(Object.assign({},current,{at:video.currentTime,duration:isFinite(video.duration)?video.duration:0,track:playing}));save('hist',h)}
-function play(x,trail){focusBefore=document.activeElement;playing=JSON.stringify([id(current),trail,x.label]);video.hidden=false;video.src=x.src;video.focus();
+var engine=null,playId=0;
+function loadStream(url){
+ var key=++playId;
+ function nativePlay(){video.src=url;var p=video.play();if(p)p.catch(function(){if(playing)toast('Натисни OK для відтворення')})}
+ if(!/\.m3u8|:hls:|\/hls\//i.test(url)||video.canPlayType('application/vnd.apple.mpegurl'))return nativePlay();
+ function attach(){
+ if(key!==playId)return;
+ if(!window.Hls||!Hls.isSupported())return nativePlay();
+ engine=new Hls({maxBufferLength:20});engine.on(Hls.Events.ERROR,function(e,d){if(d.fatal&&key===playId){stop();toast('Потік HLS недоступний. Обери інше джерело.')}});
+ engine.on(Hls.Events.MANIFEST_PARSED,function(){if(key===playId)video.play().catch(function(){toast('Натисни OK')})});engine.loadSource(url);engine.attachMedia(video)
+ }
+ if(window.Hls)return attach();
+ var js=document.createElement('script');js.src='https://cdn.jsdelivr.net/npm/hls.js@1.6.13/dist/hls.min.js';js.onload=attach;js.onerror=attach;document.head.appendChild(js)
+}
+function play(x,trail){focusBefore=document.activeElement;playing=JSON.stringify([id(current),trail,x.label]);video.hidden=false;video.focus();
  video.onloadedmetadata=function(){var h=read('hist').filter(function(m){return m.track===playing})[0];if(h&&h.at>10&&h.at<video.duration-15)video.currentTime=h.at};
- video.onerror=function(){stop();toast('Телевізор не відкрив потік. Обери інше джерело.')};var p=video.play();if(p)p.catch(function(){if(playing)toast('Натисни OK для відтворення')})}
-function stop(){progress();playing=null;video.onerror=null;video.onloadedmetadata=null;video.pause();video.removeAttribute('src');video.load();video.hidden=true;if(focusBefore)focusBefore.focus()}
+ video.onerror=function(){stop();toast('Телевізор не відкрив потік. Обери інше джерело.')};loadStream(x.src)}
+function stop(){playId++;if(engine){engine.destroy();engine=null}progress();playing=null;video.onerror=null;video.onloadedmetadata=null;video.pause();video.removeAttribute('src');video.load();video.hidden=true;if(focusBefore)focusBefore.focus()}
 video.onended=stop;setInterval(progress,15000);window.addEventListener('pagehide',progress);
 document.addEventListener('keydown',function(e){var k=e.keyCode,a=document.activeElement;if([27,461,10009,8].indexOf(k)>=0&&!(k===8&&a.tagName==='INPUT'&&a.value)){e.preventDefault();back();return}
  if(playing){if(k===13||k===32||k===179){e.preventDefault();if(video.paused)video.play();else video.pause()}if(k===37||k===39){e.preventDefault();video.currentTime=Math.max(0,video.currentTime+(k-38)*15)}return}
