@@ -20,5 +20,9 @@ const tick=()=>new Promise(r=>setImmediate(r));
  document.activeElement.onclick();await tick();document.activeElement.onclick();
  assert.equal(ctx.video.src,'https://example.org/video.mp4');ctx.video.currentTime=90;ctx.back();
  assert.equal(JSON.parse(mem.xot_hist)[0].at,90);assert.equal(ctx.video.hidden,true);
- ctx.back();ctx.back();ctx.back();assert.equal(ctx.stack.length,0);console.log('TV flow OK');
+ ctx.back();ctx.back();ctx.back();assert.equal(ctx.stack.length,0);
+ assert.equal(JSON.parse(mem.xot_recent)[0].title,'Dark');
+ ctx.home(5);await tick();assert.equal(ctx.tab,5);
+ ctx.home(0);await tick();ctx.detail(ctx.rows.children.length?{title:'Dark',id:'tt123',type:'series'}:{});document.activeElement.onclick();await tick();
+ assert.equal(ctx.video.hidden,false);console.log('TV flow OK');
 })()
