@@ -10,7 +10,7 @@ LOCAL='http://127.0.0.1:19118'
 def msx(path):
     dest='link:'+BASE+'/cinema/'
     if path=='/msx/start.json':
-        return dict(name='XOT Cinema',version='1.3.0',parameter='menu:'+BASE+'/msx/menu.json')
+        return dict(name='XOT Cinema',version='1.4.0',parameter='menu:'+BASE+'/msx/menu.json')
     return dict(headline='XOT Cinema',action=dest,menu=[dict(label='XOT Cinema',action=dest)])
 from urllib.error import HTTPError
 import gzip
@@ -21,7 +21,7 @@ def report(exc):
     return type(exc).__name__+' '+str(getattr(exc,'code',''))+' '+(type(cause).__name__ if cause else '')
 def allowed(url):
     u=urlsplit(url)
-    return u.scheme=='https' and u.netloc in ('cinemeta-catalogs.strem.io','v3-cinemeta.strem.io','cinemeta-live.strem.io','cinemeta-search.strem.io','cinemeta.strem.io') and '/catalog/' in u.path
+    return u.scheme=='https' and u.netloc in ('cinemeta-catalogs.strem.io','v3-cinemeta.strem.io','cinemeta-live.strem.io','cinemeta-search.strem.io','cinemeta.strem.io') and ('/catalog/' in u.path or re.fullmatch(r'/meta/(movie|series)/tt[0-9]+[.]json',u.path))
 class CatalogRedirect(HTTPRedirectHandler):
     max_redirections=4
     def redirect_request(self,req,fp,code,msg,headers,newurl):
@@ -63,14 +63,22 @@ def catalog(kind,q,slot,skip=0,genre='',sort='top'):
                 genres=m.get('genres') or m.get('genre') or []
                 year=re.search(r'\d{4}',str(m.get('releaseInfo') or m.get('year') or ''))
                 items.append(dict(type=kind,id=imdb,title=m['name'],year=year.group() if year else '',
-                    poster=m.get('poster') or '',rating=m.get('imdbRating') or '',
+                    language=lang(m),poster=m.get('poster') or '',rating=m.get('imdbRating') or '',
                     genre=' · '.join(map(str,genres[:2])) if isinstance(genres,list) else str(genres)))
-                if len(items)==60:break
+                if len(items)==50:break
             if items or ((q or skip or genre) and not metas):return items
             raise ValueError('No usable metadata')
         except Exception as e:
             print('Catalog error',kind,urlsplit(base).hostname,report(e),flush=True)
     raise RuntimeError('Catalog unavailable')
+def lang(m):
+    v=str(m.get('original_language') or m.get('language') or '').split(',')[0].strip().lower()
+    return {'korean':'ko','chinese':'zh','mandarin':'zh','thai':'th','japanese':'ja','english':'en','ukrainian':'uk'}.get(v,v if re.fullmatch('[a-z]{2}',v) else '')
+@functools.lru_cache(maxsize=1200)
+def metadata(kind,imdb,slot):
+    if kind not in ('series','movie') or not re.fullmatch(r'tt[0-9]{5,12}',imdb):raise ValueError()
+    data=json.loads(fetch('https://v3-cinemeta.strem.io/meta/'+kind+'/'+imdb+'.json'))['meta']
+    return dict(rating=data.get('imdbRating') or '',language=lang(data))
 links=collections.OrderedDict()
 lock=threading.Lock()
 def option(label,url,play=False):
@@ -85,15 +93,16 @@ def option(label,url,play=False):
     if play and u.scheme=='https' and u.hostname and u.hostname not in ('localhost','127.0.0.1','::1'):
         return dict(label=label,src=url)
 def sources(d):
-    return list(source_cache(str(d.get('title',''))[:150],str(d.get('type','')),str(d.get('id',''))[:24],int(d.get('year') or 0),int(time.time()/90)))
+    return list(source_cache(str(d.get('title',''))[:150],str(d.get('type','')),str(d.get('id',''))[:24],int(d.get('year') or 0),int(time.time()/90),lang(d)))
 @functools.lru_cache(maxsize=64)
-def source_cache(title,kind,imdb,year,slot):
+def source_cache(title,kind,imdb,year,slot,language=''):
     d=dict(title=title,type=kind,id=imdb,year=year)
     name=str(d['title'])[:150].strip()
     if not name:raise ValueError()
     imdb=d.get('id','')
     params=dict(title=name,original_title=name,serial=int(d.get('type')=='series'),year=int(d.get('year') or 0))
     if re.fullmatch(r'tt\d+',imdb):params.update(imdb_id=imdb,id=imdb)
+    if language:params['original_language']=language
     params.update(source='imdb' if imdb else 'manual',clarification=int(not imdb),similar='false')
     data=json.loads(fetch(LOCAL+'/lite/events?'+urlencode(params)))
     if not isinstance(data,list):raise TypeError()
@@ -136,6 +145,7 @@ class Options(HTMLParser):
             label=' '.join(t.split()) or d.get('title') or 'Відкрити'
             if a.get('e'):label='S'+str(a.get('s') or '1')+' E'+a['e']+' · '+label
             for v in expand(d,label):
+                if a.get('e'):v['episode']=a['e']
                 if 'videos__button' in (a.get('class') or ''):v['button']=True
                 if d.get('method')=='call':v['call']=True
                 self.items.append(v)
@@ -240,7 +250,7 @@ class Handler(BaseHTTPRequestHandler):
             d=json.loads(self.rfile.read(n))
             if not isinstance(d,dict):raise ValueError()
         except Exception:return self.send({},400)
-        if self.path not in ('/catalog','/sources','/check','/open'):return self.send({},404)
+        if self.path not in ('/catalog','/sources','/check','/open','/meta'):return self.send({},404)
         with lock:
             now=time.monotonic()
             while attempts and attempts[0]<now-60:attempts.popleft()
@@ -255,6 +265,7 @@ class Handler(BaseHTTPRequestHandler):
         if not jobs.acquire(False):return self.send({},503)
         try:
             if self.path=='/catalog':result=catalog(d['type'],str(d.get('q',''))[:100],int(time.time()/1800),int(d.get('skip',0)),d.get('genre',''),d.get('sort','top'))
+            elif self.path=='/meta':result=metadata(d['type'],d['id'],int(time.time()/86400))
             elif self.path=='/sources':result=sources(d)
             elif self.path=='/open':result=menu(d['key'])
             else:return self.send({},404)
