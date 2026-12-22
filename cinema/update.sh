@@ -9,10 +9,10 @@ connect(){ ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=5 -o IdentitiesO
 remote=$(connect 'umask 077; mktemp -d /tmp/xot-cinema.XXXXXXXX')
 [[ "$remote" =~ ^/tmp/xot-cinema\.[a-zA-Z0-9]+$ ]]
 COPYFILE_DISABLE=1 tar --no-xattrs -czf - server.py index.html | connect "tar xzf - -C '$remote'"
-connect "cd '$remote' && bash -se" <<'REMOTE' | tee update15.log
+connect "cd '$remote' && bash -se" <<'REMOTE' | tee update16.log
 set -euo pipefail
 umask 077
-echo 'XOT Cinema 1.5 • inspecting containers'
+echo 'XOT Cinema 1.6 • inspecting containers'
 trap 'echo "Update failed at line $LINENO" >&2' ERR
 d(){ sudo -n docker "$@" </dev/null; }
 app=$(d inspect xot-cinema --format '{{range .Mounts}}{{if eq .Destination "/app"}}{{.Source}}{{end}}{{end}}')
@@ -63,7 +63,7 @@ for kind,name,imdb,year in [('movie','The Matrix','tt0133093',1999),('series','B
     if not any(hits):raise SystemExit('No HTTPS URL. Live version preserved.')
 PY
 chmod 644 verify.py
-echo 'XOT Cinema 1.5 • testing on Oracle'
+echo 'XOT Cinema 1.6 • testing on Oracle'
 d run --rm --network host --read-only --user 65534:65534 --cap-drop ALL --memory=256m --cpus=.5 -v "$PWD:/verify:ro" -e PUBLIC_URL=https://example.org "$image" python -B /verify/verify.py
 backup=$(mktemp -d "$(dirname "$app")/backup.XXXXXXXX")
 cp "$app/server.py" "$app/index.html" "$backup/"
@@ -83,7 +83,7 @@ d restart xot-cinema
 for n in $(seq 1 20); do
  if curl -fsS --max-time 3 http://127.0.0.1:9099/cinema/ -o checked.html 2>/dev/null && cmp -s index.html checked.html && curl -s --max-time 4 -H 'Content-Type: application/json' -d '{"key":"invalid"}' -o /dev/null -w '%{http_code}' http://127.0.0.1:9099/check | grep 410; then
   trap - EXIT HUP INT TERM
-  echo 'XOT Cinema 1.5 OK'
+  echo 'XOT Cinema 1.6 OK'
   exit 0
  fi
  sleep 1
