@@ -1,7 +1,7 @@
 """Small single-household TV gateway. Lampac is loopback-only."""
 import os,json,time,secrets,hmac,threading,re,collections,functools
 from html.parser import HTMLParser
-from urllib.parse import urlsplit, urlencode,quote
+from urllib.parse import urlsplit, urlencode,quote,parse_qsl
 from urllib.request import Request,build_opener,HTTPRedirectHandler
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
@@ -44,11 +44,17 @@ def fetch(url):
         if len(raw)>5000000:raise OverflowError()
         return raw.decode('utf-8-sig','replace')
 @functools.lru_cache(maxsize=64)
-def catalog(kind,q,slot):
+def catalog(kind,q,slot,skip=0,genre='',sort='top'):
     if kind not in ('movie','series'):raise ValueError()
-    suffix='/search='+quote(q,safe='') if q else ''
-    path=kind+'/top'+suffix+'.json'
-    for base in ((LEGACY,CATALOG) if q else (CATALOG,LEGACY)):
+    if sort not in ('top','year','imdbRating') or not 0<=skip<=50000:raise ValueError()
+    if genre and not re.fullmatch(r'[A-Za-z0-9 -]{1,24}',genre):raise ValueError()
+    extra=[]
+    if q:extra.append('search='+quote(q,safe=''))
+    elif genre:extra.append('genre='+quote(genre,safe=''))
+    if skip:extra.append('skip='+str(skip))
+    path=kind+'/'+sort+('/'+'&'.join(extra) if extra else '')+'.json'
+    direct=CATALOG.replace('/top/','/'+sort+'/')
+    for base in ((LEGACY,direct) if q or sort!='top' else (direct,LEGACY)):
         try:
             metas=json.loads(fetch(base+path))['metas']
             if not isinstance(metas,list):raise TypeError()
@@ -63,7 +69,7 @@ def catalog(kind,q,slot):
                     poster=m.get('poster') or '',rating=m.get('imdbRating') or '',
                     genre=' · '.join(map(str,genres[:2])) if isinstance(genres,list) else str(genres)))
                 if len(items)==60:break
-            if items or (q and not metas):return items
+            if items or ((q or skip or genre) and not metas):return items
             raise ValueError('No usable metadata')
         except Exception as e:
             print('Catalog error',kind,urlsplit(base).hostname,report(e),flush=True)
@@ -87,14 +93,23 @@ def sources(d):
     imdb=d.get('id','')
     params=dict(title=name,original_title=name,serial=int(d.get('type')=='series'),year=int(d.get('year') or 0))
     if re.fullmatch(r'tt\d+',imdb):params.update(imdb_id=imdb,id=imdb)
+    params.update(source='imdb' if imdb else 'manual',clarification=int(not imdb),similar='false')
     data=json.loads(fetch(LOCAL+'/lite/events?'+urlencode(params)))
     if not isinstance(data,list):raise TypeError()
     result=[]
     for x in sorted(data,key=lambda x:x.get('show') is False):
         if x.get('rch'):continue
-        item=option((x.get('name') or x.get('balanser') or 'Джерело')+(' · перевірити' if x.get('show') is False else ''),x.get('url'))
+        base=x.get('url')
+        if not isinstance(base,str) or not base:continue
+        # Lampac events supply a provider endpoint. Append the card on the first hop only.
+        existing={k.lower() for k,_ in parse_qsl(urlsplit(base).query,keep_blank_values=True)}
+        extra=urlencode({k:v for k,v in params.items() if k not in existing},quote_via=quote)
+        target=base+('&' if '?' in base else '?')+extra if extra else base
+        label=(x.get('name') or x.get('balanser') or 'Джерело').replace('(Украинский)','· UA')
+        item=option(label+(' · перевірити' if x.get('show') is False else ''),target)
         if item:result.append(item)
     if not result:print('Sources error count',len(data),'rch',sum(bool(x.get('rch')) for x in data),flush=True)
+    result.sort(key=lambda x:('перевірити' in x['label'],'· UA' not in x['label']))
     return result
 def expand(x,label):
     result=[]
@@ -103,8 +118,11 @@ def expand(x,label):
     urls=x.get('quality') if isinstance(x.get('quality'),dict) and play else {}
     for quality,url in list(urls.items())+[('',x.get('url'))]:
         if not quality and result:continue
-        item=option(' · '.join(filter(None,[label,str(quality)])),url,play)
-        if item:result.append(item)
+        if not isinstance(url,str):continue
+        for i,address in enumerate(url.split(' or ')[:3]):
+            note='резерв '+str(i) if i else ''
+            item=option(' · '.join(filter(None,[label,str(quality),note])),address.strip(),play)
+            if item:result.append(item)
     return result
 class Options(HTMLParser):
     def __init__(self):
@@ -127,8 +145,10 @@ class Options(HTMLParser):
         if self.pending:self.pending[2]+=text+' '
 def resolve(key):
     with lock:url=links.get(key)
-    if not url:raise ValueError()
+    if not url:raise ValueError('expired')
     raw=fetch(url).strip()
+    if raw.startswith('['):
+        return [item for v in json.loads(raw) if isinstance(v,dict) for item in expand(v,v.get('title') or 'Відкрити')][:500]
     if raw.startswith('{'):
         obj=json.loads(raw)
         return expand(obj,obj.get('title') or 'Відтворити')
@@ -177,13 +197,13 @@ class Handler(BaseHTTPRequestHandler):
         if not self.auth():return self.send({},401)
         if not jobs.acquire(False):return self.send({},503)
         try:
-            if self.path=='/catalog':result=catalog(d['type'],str(d.get('q',''))[:100],int(time.time()/1800))
+            if self.path=='/catalog':result=catalog(d['type'],str(d.get('q',''))[:100],int(time.time()/1800),int(d.get('skip',0)),d.get('genre',''),d.get('sort','top'))
             elif self.path=='/sources':result=sources(d)
             elif self.path=='/open':result=resolve(d['key'])
             else:return self.send({},404)
         except Exception as e:
             print('Gateway error',self.path if self.path in ('/sources','/catalog','/open') else 'other',report(e),flush=True)
-            return self.send({'error':type(e).__name__},502)
+            return self.send({'error':type(e).__name__},410 if str(e)=='expired' else 502)
         finally:jobs.release()
         self.send(result)
 if __name__=='__main__':
