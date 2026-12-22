@@ -104,4 +104,20 @@ class NewFeatures(unittest.TestCase):
     p.flush()
     self.assertTrue(p.items[0]['button'])
     self.assertEqual(p.items[1]['episode'],'3')
+class Locale(unittest.TestCase):
+ def test_local(self):
+    self.assertEqual(s.names(['tt0944947']),{'tt0944947':'Гра престолів'})
+    self.assertRaises(ValueError,s.names,['x" }'])
+    self.assertRaises(ValueError,s.names,['tt0133093']*51)
+ def test_batch(self):
+    with patch.object(s,'external',return_value={'results':{'bindings':[{'id':{'value':'tt1234567'},'title':{'value':'Українська назва'}}]}}) as f:
+        for _ in range(2):self.assertEqual(s.names(['tt1234567'])['tt1234567'],'Українська назва')
+        self.assertEqual(f.call_count,1)
+ def test_more(self):
+    with patch.object(s,'external',return_value=[dict(show=dict(name='Dark',externals={'imdb':'tt5753856'}))]):
+        self.assertEqual(s.more_titles('Dark','series')[0]['id'],'tt5753856')
+ def test_uk(self):
+    def claim(x):return [{'mainsnak':{'datavalue':{'value':x}}}]
+    with patch.object(s,'external',side_effect=[{'search':[{'id':'Q12'}]},{'entities':{'Q12':dict(labels={'uk':{'value':'Матриця'}},claims=dict(P31=claim({'id':'Q11424'}),P345=claim('tt0133093')))}}]):
+        self.assertEqual(s.more_titles('Матриця','movie')[0]['uk'],'Матриця')
 if __name__=='__main__':unittest.main()
