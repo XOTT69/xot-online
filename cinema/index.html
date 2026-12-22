@@ -11,7 +11,7 @@ function toast(t){msg.textContent=t;clearTimeout(notice);notice=setTimeout(funct
 function read(k){try{return JSON.parse(localStorage.getItem('xot_'+k))||[]}catch(e){return []}}
 function save(k,v){try{localStorage.setItem('xot_'+k,JSON.stringify(v.slice(0,80)))}catch(e){}}
 function id(x){return x.id||x.type+x.title}
-function api(path,data){return fetch('/'+path,data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{}).then(function(r){if(r.status===401&&path!=='login'){login();throw Error('Увійди ще раз')}if(!r.ok)throw Error(r.status===429?'Зачекай хвилину':r.status===401?'Неправильний PIN':r.status===410?'Список застарів. Онови джерела.':path==='open'?'Джерело не віддало відео. Обери інше.':'Не вдалося завантажити дані');return r.json()})}
+function api(path,data){return fetch('/'+path,data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{}).then(function(r){if(r.status===401&&path!=='login'){login();throw Error('Увійди ще раз')}if(!r.ok)throw Error(r.status===429?'Зачекай хвилину':r.status===401?'Неправильний PIN':r.status===403?'Джерело обмежило доступ. Обери інше.':r.status===409?'Джерело повторює меню. Обери іншу озвучку.':r.status===503?'Джерело тимчасово недоступне. Спробуй інший варіант.':r.status===410?'Список застарів. Онови джерела.':path==='open'?'Джерело не віддало відео. Обери інше.':'Не вдалося завантажити дані');return r.json()})}
 function reset(){serial++;main.innerHTML='';window.scrollTo(0,0)}
 function login(){reset();nav.innerHTML='<b><span>XOT</span> Cinema</b>';var g=el('div','',main,'gate');el('h1','Вхід у кінотеатр',g);el('p','Введи PIN з термінала на Mac',g);var a=el('input','',g);a.type='password';a.inputMode='numeric';a.maxLength=12;a.placeholder='PIN';function enter(){api('login',{pin:a.value}).then(start).catch(function(e){toast(e.message);a.focus();a.select()})}a.onkeydown=function(e){if(e.keyCode===13)enter()};btn('Увійти',enter,g,'go');a.focus()}
 function start(){while(nav.children.length>1)nav.lastChild.remove();['Фільми','Серіали','Пошук','Обране','Історія','Для тебе'].forEach(function(t,i){btn(t,function(){home(i)},nav)});home(0)}
@@ -60,10 +60,41 @@ function detail(m){remember('recent',m);current=m;push();el('h1',m.title);el('p'
  var fav=btn('',function(){var on=has(),a=read('fav').filter(function(x){return id(x)!==id(m)});if(!on)a.unshift(m);save('fav',a);label()});
  function label(){fav.textContent=has()?'✓ В обраному':'＋ До обраного'}label();
  if(m.id)btn('Пошук без ID і року',function(){options('sources',{title:m.title,type:m.type},[])})}
-function options(path,data,trail,route){push();var token=serial;el('h1',current.title);el('small',trail.join('  /  '));var status=el('p','Шукаємо…');
+function autoMovie(sources){
+ push();var token=serial,status=el('p','Шукаємо…'),found=0,index=0;
+ function probe(item,trail,depth){
+  if(token!==serial||depth>3||!item.key)return Promise.resolve(false);
+  return api('open',{key:item.key}).then(function(items){
+   if(token!==serial)return false;
+   var streams=items.filter(function(x){return x.src});
+   if(streams.length){
+    streams.slice(0,6).forEach(function(x){
+     var b=btn(trail.concat(x.label).join(' · '),function(){play(x,trail)},main,'option');
+     if(!found++)b.focus()
+    });return true
+   }
+   var candidates=items.filter(function(x){return x.key&&!x.button}).slice(0,3);
+   function next(){if(!candidates.length)return false;var x=candidates.shift();return probe(x,trail.concat(x.label),depth+1).then(function(ok){return ok||next()})}
+   return next()
+  }).catch(function(){return false})
+ }
+ function step(){
+  if(token!==serial)return;
+  if(index>=sources.length||found>=6){status.textContent=found?'Доступні посилання · '+found:'Посилань не знайдено. Вибери джерело вручну.';return}
+  var x=sources[index++];status.textContent='Пошук · '+x.label;
+  probe(x,[x.label],0).then(step)
+ }
+ step()
+}
+function options(path,data,trail,route,menus){
+ menus=menus||[];push();var token=serial;el('h1',current.title);el('small',trail.join('  /  '));var status=el('p','Шукаємо…');
  api(path,data).then(function(list){if(token!==serial)return;status.textContent=list.length?'':'Немає сумісного відео. Спробуй інше джерело або назву.';
+ var signature=JSON.stringify(list.map(function(x){return x.identity||x.label}));
+ if(path==='open'&&list.length&&menus.indexOf(signature)>=0&&!list.some(function(x){return x.src})){status.textContent='Повторне меню. Обери іншу озвучку.';return}
+ if(path==='open')menus=menus.concat(signature);
+ if(path==='sources'&&current.type==='movie'&&list.length)btn('Знайти посилання автоматично',function(){autoMovie(list.slice(0,10))},main,'go');
  if(route&&route.length){var match=list.filter(function(x){return x.label===route[0]})[0];if(match){if(match.src){btn('Продовжити',function(){play(match,trail)});return play(match,trail)}if(route.length>1)return options('open',{key:match.key},trail.concat(match.label),route.slice(1))}toast('Вибери джерело ще раз')}
- list.forEach(function(x,i){var b=btn(x.label,function(){if(x.src)play(x,trail);else options('open',{key:x.key},trail.concat(x.label))},main,'option');if(!i)b.focus()})}).catch(function(e){if(token===serial)status.textContent=e.message})}
+ list.forEach(function(x,i){var b=btn(x.label,function(){if(x.src)play(x,trail);else options('open',{key:x.key},trail.concat(x.label),null,menus)},main,'option');if(!i)b.focus()})}).catch(function(e){if(token===serial){status.textContent=e.message;btn('Повернутися до вибору',back).focus()}})}
 function progress(){if(!playing||!video.currentTime)return;var h=read('hist').filter(function(x){return id(x)!==id(current)});h.unshift(Object.assign({},current,{at:video.currentTime,duration:isFinite(video.duration)?video.duration:0,track:playing}));save('hist',h)}
 function play(x,trail){focusBefore=document.activeElement;playing=JSON.stringify([id(current),trail,x.label]);video.hidden=false;video.src=x.src;video.focus();
  video.onloadedmetadata=function(){var h=read('hist').filter(function(m){return m.track===playing})[0];if(h&&h.at>10&&h.at<video.duration-15)video.currentTime=h.at};
