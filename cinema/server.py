@@ -10,7 +10,7 @@ LOCAL='http://127.0.0.1:19118'
 def msx(path):
     dest='link:'+BASE+'/cinema/'
     if path=='/msx/start.json':
-        return dict(name='XOT Cinema',version='1.5.0',parameter='menu:'+BASE+'/msx/menu.json')
+        return dict(name='XOT Cinema',version='1.6.0',parameter='menu:'+BASE+'/msx/menu.json')
     return dict(headline='XOT Cinema',action=dest,menu=[dict(label='XOT Cinema',action=dest)])
 from urllib.error import HTTPError
 import gzip
@@ -21,7 +21,7 @@ uk_cache=collections.OrderedDict()
 lookup_lock=threading.Lock()
 retry_after=0
 def external(base,params):
-    req=Request(base+'?'+urlencode(params),headers={'User-Agent':'XOTCinema/1.5 (https://github.com/XOTT69/xot-online)','Accept':'application/json, application/sparql-results+json'})
+    req=Request(base+'?'+urlencode(params),headers={'User-Agent':'XOTCinema/1.6 (https://github.com/XOTT69/xot-online)','Accept':'application/json, application/sparql-results+json'})
     with build_opener(NoRedirect).open(req,timeout=6) as r:
         return json.loads(r.read(2000000))
 def names(ids):
