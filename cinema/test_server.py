@@ -3,6 +3,23 @@ from unittest.mock import patch
 os.environ.update(PUBLIC_URL='https://example.org',CINEMA_PIN='12345678')
 import server as s
 class Test(unittest.TestCase):
+ def test_catalog(self):
+    with patch.object(s,'fetch',return_value=json.dumps({'metas':[{'imdb_id':'tt123','name':'Drama','genre':['Comedy'],'year':2024},{'id':'tt234','name':'Series'}]})) as get:
+        items=s.catalog('series','',1)
+        self.assertEqual(items[0]['year'],'2024')
+        self.assertEqual(items[1]['id'],'tt234')
+        self.assertEqual(get.call_args.args[0],s.CATALOG+'series/top.json')
+ def test_retry(self):
+    with patch.object(s,'fetch',side_effect=[TimeoutError(),json.dumps({'metas':[{'name':'Film','imdb_id':'tt345'}]})]) as get:
+        self.assertEqual(s.catalog('movie','',2)[0]['title'],'Film')
+        self.assertEqual(get.call_count,2)
+ def test_redirect(self):
+    obj=s.CatalogRedirect()
+    r=s.Request(s.LEGACY+'movie/top.json')
+    self.assertTrue(obj.redirect_request(r,None,302,'',{},s.CATALOG+'movie/top.json'))
+    for url in ('http://127.0.0.1/catalog/','https://example.net/catalog/','https://v3-cinemeta.strem.io.evil.com/catalog/'):
+        self.assertIsNone(obj.redirect_request(r,None,302,'',{},url))
+    self.assertIsNone(s.NoRedirect().redirect_request(r,None,302,'',{},s.CATALOG+'movie/top.json'))
  def test_msx(self):
     self.assertEqual(s.msx('/msx/start.json')['parameter'],'menu:https://example.org/msx/menu.json')
     self.assertEqual(s.msx('/msx/menu.json')['action'],'link:https://example.org/cinema/')
