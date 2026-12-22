@@ -8,7 +8,7 @@ function element(type){
 }
 for(let tag of ['main','header','video','#msg'])body.appendChild(map[tag]=element(tag));
 const document={querySelector:k=>map[k],createElement:element,addEventListener(){}};
-const ctx={document,window:{scrollTo(){},addEventListener(){}},localStorage:{getItem:k=>mem[k],setItem:(k,v)=>mem[k]=v},fetch:async path=>({ok:true,json:async()=>({'/check':{ok:true},'/catalog':[{title:'Dark',id:'tt123',type:'series'}],'/sources':[{key:'one',label:'Source'}],'/open':[{src:'https://example.org/video.mp4',label:'720p'}]})[path]}),setInterval(){},setTimeout(){},clearTimeout(){}};
+const ctx={document,window:{scrollTo(){},addEventListener(){}},localStorage:{getItem:k=>mem[k],setItem:(k,v)=>mem[k]=v},fetch:async path=>({ok:true,json:async()=>({'/meta':{rating:'9.2'},'/check':{ok:true},'/catalog':[{title:'Dark',id:'tt123',type:'series'}],'/sources':[{key:'one',label:'Source'}],'/open':[{src:'https://example.org/video.mp4',label:'720p'}]})[path]}),setInterval(){},setTimeout(){},clearTimeout(){}};
 const tick=()=>new Promise(r=>setImmediate(r));
 (async()=>{
  vm.runInNewContext(source,ctx);await tick();
