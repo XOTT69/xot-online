@@ -67,4 +67,22 @@ class Test(unittest.TestCase):
     self.assertEqual(request('/login',b'{"pin":"12345678"}'),200)
     self.assertEqual(request('/login',b'{"pin":"999"}'),401)
     self.assertEqual(request('/catalog',b'{}'),401)
+
+class Playback(unittest.TestCase):
+ def redirect(self,path):
+    return s.HTTPError('http://localhost',302,'',{'Location':path},None)
+ def test_local(self):
+    with patch.object(s,'fetch',side_effect=[self.redirect('/lite/new?a=b'),'{"url":"https://example.org/movie.mp4"}']) as f:
+        self.assertIn('src',s.resolve(s.option('a','/lite/old')['key'])[0])
+        self.assertEqual(f.call_args.args[0],s.LOCAL+'/lite/new?a=b')
+ def test_reject(self):
+    for path in ['/admin','https://example.org/lite/m','http://127.0.0.1:9099/lite/x']:
+        with patch.object(s,'fetch',side_effect=self.redirect(path)):
+            self.assertRaises(s.HTTPError,s.local_page,s.LOCAL+'/lite/start')
+ def test_loop(self):
+    with patch.object(s,'fetch',side_effect=self.redirect('/lite/start')):
+        self.assertRaises(s.MenuLoop,s.local_page,s.LOCAL+'/lite/start')
+ def test_gate(self):
+    with patch.object(s,'fetch',return_value='{"accsdb":true,"msg":"restricted"}'):
+        self.assertRaises(s.AccountRequired,s.resolve,s.option('a','/lite/b')['key'])
 if __name__=='__main__':unittest.main()
