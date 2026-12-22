@@ -37,6 +37,24 @@ class Test(unittest.TestCase):
     for u in ['file:///etc/hosts','/lite/../admin','//example.org/lite/b','/admin','http://127.0.0.1:9099/lite/test']:
         self.assertIsNone(s.option('x',u))
     self.assertRaises(ValueError,s.resolve,'unknown')
+ def test_card_query(self):
+    with patch.object(s,'fetch',return_value='[{"name":"Source","url":"/lite/one?mode=2&title=Original"}]'):
+        a=s.sources(dict(title='Матриця',type='movie',year=1999,id='tt0133093'))
+        uri=s.urlsplit(s.links[a[0]['key']])
+        params=dict(s.parse_qsl(uri.query))
+        self.assertEqual(params['mode'],'2')
+        self.assertEqual(params['title'],'Original')
+        self.assertEqual(params['original_title'],'Матриця')
+        self.assertEqual(params['imdb_id'],'tt0133093')
+        self.assertEqual(params['serial'],'0')
+        self.assertEqual(params['year'],'1999')
+ def test_pages(self):
+    with patch.object(s,'fetch',return_value='{"metas":[]}') as get:
+        self.assertEqual(s.catalog('series','',11,50,'Action','top'),[])
+        self.assertIn('genre=Action&skip=50.json',get.call_args.args[0])
+ def test_fallbacks(self):
+    items=s.expand({'url':'https://a.test/movie.mp4 or https://b.test/movie.mp4'},'ua')
+    self.assertEqual(len(items),2)
  def test_empty(self):
     with patch.object(s,'fetch',return_value='[]'):
         self.assertEqual(s.sources({'title':'Test','type':'movie'}),[])
