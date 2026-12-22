@@ -6,6 +6,8 @@ target=${1:?Specify SSH user@host}
 key=${2:?Specify SSH key path}
 [[ -r "$key" && -s public/online.js && "$target" != -* ]]
 node --check public/online.js
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
 {
 cat <<'REMOTE'
 set -euo pipefail
@@ -24,7 +26,7 @@ if [[ "$prior" == *8443* ]] || [[ -n "$(ss -Hlt '( sport = :8443 or sport = :191
  exit 1
 fi
 [[ $(df -Pk /var/lib/docker 2>/dev/null | awk 'NR==2{print $4}' || true) -gt 4194304 ]] || [[ $(df -Pk / | awk 'NR==2{print $4}') -gt 4194304 ]]
-[[ $(awk '/MemAvailable/{print $2}' /proc/meminfo) -gt 2097152 ]]
+[[ $(awk '/MemAvailable/{print $2}' /proc/meminfo) -gt 2097152 ]] || { echo 'Less than 2 GiB available' >&2; exit 1; }
 image=ghcr.io/lampac-nextgen/lampac:latest
 sudo -n docker pull "$image"
 digest=$(sudo -n docker image inspect "$image" --format '{{index .RepoDigests 0}}')
@@ -107,11 +109,20 @@ for key in ('TCP','Web'):
 assert '/xot.js' in str(b) and '19118' in str(b)
 PY
 for query in 'id=603&tmdb_id=603&imdb_id=tt0133093&title=The%20Matrix&original_title=The%20Matrix&year=1999&original_language=en&serial=0' 'id=1396&tmdb_id=1396&imdb_id=tt0903747&title=Breaking%20Bad&original_title=Breaking%20Bad&year=2008&original_language=en&serial=1'; do
- curl -fsS --max-time 90 -H "Host: $host:8443" -H 'X-Forwarded-Proto: https' "http://127.0.0.1:19118/lite/events?$query" | python3 -c 'import json,sys; data=json.load(sys.stdin); names={str(r.get("name") or r.get("balanser")) for r in data if isinstance(r,dict) and r.get("url")}; print("Registered sources:", ", ".join(sorted(names))); assert len(names)>=2, "Less than two providers"'
+ curl -fsS --max-time 90 -H "Host: $host:8443" -H 'X-Forwarded-Proto: https' "http://127.0.0.1:19118/lite/events?$query" | python3 -c 'import json,sys; data=json.load(sys.stdin); names={str(r.get("name") or r.get("balanser")) for r in data if isinstance(r,dict) and r.get("url")}; print("Registered sources:", ", ".join(sorted(names))); print("Positive checks:", [r.get("name") for r in data if isinstance(r,dict) and r.get("show") and not r.get("rch")]); assert len(names)>=2, "Less than two providers"'
 done
 trap - EXIT
 echo "XOT_URL=$url/xot.js"
 echo "Lampac: $url/online.js"
 echo "Only registration tested. Check audio and playback inside Lampa."
 REMOTE
-} | ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=5 -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -i "$key" "$target" 'bash -se'
+} | ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=5 -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -i "$key" "$target" 'bash -se' | tee "$log"
+plugin=$(sed -n 's/^XOT_URL=//p' "$log" | tail -1)
+[[ "$plugin" =~ ^https://[a-z0-9.-]+\.ts\.net:8443/xot\.js$ ]]
+for endpoint in "$plugin" "${plugin%/*}/online.js"; do
+ if ! curl -fsS --retry 2 --max-time 25 "$endpoint" > "$log" || ! grep -q lampac_plugin "$log" || ! node --check < "$log"; then
+   echo "Container started. Mac HTTPS check failed for $endpoint. Check Tailscale." >&2
+   exit 2
+ fi
+done
+echo "HTTPS OK. Lampa plugin: $plugin"
