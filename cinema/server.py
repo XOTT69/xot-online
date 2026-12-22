@@ -132,7 +132,10 @@ class Options(HTMLParser):
             a,d,t=self.pending
             label=' '.join(t.split()) or d.get('title') or 'Відкрити'
             if a.get('e'):label='S'+str(a.get('s') or '1')+' E'+a['e']+' · '+label
-            self.items.extend(expand(d,label))
+            for v in expand(d,label):
+                if 'videos__button' in (a.get('class') or ''):v['button']=True
+                if d.get('method')=='call':v['call']=True
+                self.items.append(v)
         self.pending=None
     def handle_starttag(self,tag,attrs):
         a=dict(attrs)
@@ -143,17 +146,43 @@ class Options(HTMLParser):
             if isinstance(d,dict):self.pending=[a,d,'']
     def handle_data(self,text):
         if self.pending:self.pending[2]+=text+' '
+class AccountRequired(Exception):pass
+class MenuLoop(Exception):pass
+def local_page(url):
+    seen=set()
+    for _ in range(5):
+        if url in seen:raise MenuLoop()
+        seen.add(url)
+        try:return fetch(url).strip(),seen
+        except HTTPError as e:
+            if e.code not in (301,302,303,307,308):raise
+            from urllib.parse import urljoin
+            target=urljoin(url,e.headers.get('Location',''))
+            u=urlsplit(target)
+            if (u.scheme not in ('http','https') or u.netloc not in ('127.0.0.1:19118','localhost:19118','127.0.0.1:9118','localhost:9118')
+                or not re.fullmatch(r'/lite/[\w./-]+',u.path) or '..' in u.path):raise
+            url=LOCAL+u.path+('?'+u.query if u.query else '')
+    raise MenuLoop()
 def resolve(key):
     with lock:url=links.get(key)
     if not url:raise ValueError('expired')
-    raw=fetch(url).strip()
+    raw,seen=local_page(url)
     if raw.startswith('['):
         return [item for v in json.loads(raw) if isinstance(v,dict) for item in expand(v,v.get('title') or 'Відкрити')][:500]
     if raw.startswith('{'):
         obj=json.loads(raw)
+        if 'accsdb' in obj and not obj.get('url'):raise AccountRequired()
         return expand(obj,obj.get('title') or 'Відтворити')
     p=Options();p.feed(raw);p.close();p.flush()
-    return p.items[:500]
+    with lock:
+        items=[v for v in p.items if v.get('src') or links.get(v.get('key')) not in seen]
+    if not items and p.items:raise MenuLoop()
+    import hashlib
+    for item in items:
+        if item.get('key'):
+            with lock:dest=links.get(item['key'],'')
+            item['identity']=hashlib.sha256(dest.encode()).hexdigest()[:20]
+    return sorted(items,key=lambda v:v.get('button',False))[:500]
 attempts=collections.deque()
 jobs=threading.BoundedSemaphore(6)
 class Handler(BaseHTTPRequestHandler):
@@ -201,6 +230,9 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path=='/sources':result=sources(d)
             elif self.path=='/open':result=resolve(d['key'])
             else:return self.send({},404)
+        except AccountRequired:return self.send({},403)
+        except MenuLoop:return self.send({},409)
+        except HTTPError as e:return self.send({},503 if e.code==503 else 502)
         except Exception as e:
             print('Gateway error',self.path if self.path in ('/sources','/catalog','/open') else 'other',report(e),flush=True)
             return self.send({'error':type(e).__name__},410 if str(e)=='expired' else 502)
