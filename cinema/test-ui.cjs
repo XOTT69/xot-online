@@ -7,7 +7,7 @@ function element(type){
  return x
 }
 for(let tag of ['main','header','video','#msg'])body.appendChild(map[tag]=element(tag));
-const document={querySelector:k=>map[k],createElement:element,addEventListener(){}};
+const document={querySelector:k=>map[k],createElement:element,addEventListener(type,fn,capture){if(type==="keydown"&&capture)this.press=fn}};
 const ctx={document,window:{scrollTo(){},addEventListener(){}},localStorage:{getItem:k=>mem[k],setItem:(k,v)=>mem[k]=v},fetch:async path=>({ok:true,json:async()=>({'/meta':{rating:'9.2'},'/check':{ok:true},'/catalog':[{title:'Dark',id:'tt123',type:'series'}],'/sources':[{key:'one',label:'Source'}],'/open':[{src:'https://example.org/video.mp4',label:'720p'}]})[path]}),setInterval(){},setTimeout(){},clearTimeout(){}};
 const tick=()=>new Promise(r=>setImmediate(r));
 (async()=>{
@@ -18,7 +18,13 @@ const tick=()=>new Promise(r=>setImmediate(r));
  assert.equal(JSON.parse(mem.xot_fav).length,1);
  ctx.main.children.find(b=>b.textContent==='Знайти джерела').onclick();await tick();
  document.activeElement.onclick();await tick();document.activeElement.onclick();
- assert.equal(ctx.video.src,'https://example.org/video.mp4');ctx.video.currentTime=90;ctx.back();
+ assert.equal(ctx.video.src,'https://example.org/video.mp4');ctx.video.currentTime=90;
+ for(const keyCode of [39,37]){
+   let prevented=false,stopped=false;
+   document.press({keyCode,preventDefault(){prevented=true},stopPropagation(){stopped=true}});
+   assert.ok(prevented&&stopped);assert.equal(ctx.video.currentTime,keyCode===39?105:90)
+ }
+ ctx.back();
  assert.equal(JSON.parse(mem.xot_hist)[0].at,90);assert.equal(ctx.video.hidden,true);
  ctx.back();ctx.back();ctx.back();assert.equal(ctx.stack.length,0);
  assert.equal(JSON.parse(mem.xot_recent)[0].title,'Dark');
