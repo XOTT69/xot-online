@@ -6,14 +6,11 @@ from urllib.request import Request,build_opener,HTTPRedirectHandler
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 BASE=os.environ['PUBLIC_URL'].rstrip('/')
-PIN=os.environ['CINEMA_PIN']
-assert len(PIN)>=8
-SESSION=secrets.token_urlsafe(32)
 LOCAL='http://127.0.0.1:19118'
 def msx(path):
     dest='link:'+BASE+'/cinema/'
     if path=='/msx/start.json':
-        return dict(name='XOT Cinema',version='1.0.0',parameter='menu:'+BASE+'/msx/menu.json')
+        return dict(name='XOT Cinema',version='1.3.0',parameter='menu:'+BASE+'/msx/menu.json')
     return dict(headline='XOT Cinema',action=dest,menu=[dict(label='XOT Cinema',action=dest)])
 from urllib.error import HTTPError
 import gzip
@@ -88,6 +85,10 @@ def option(label,url,play=False):
     if play and u.scheme=='https' and u.hostname and u.hostname not in ('localhost','127.0.0.1','::1'):
         return dict(label=label,src=url)
 def sources(d):
+    return list(source_cache(str(d.get('title',''))[:150],str(d.get('type','')),str(d.get('id',''))[:24],int(d.get('year') or 0),int(time.time()/90)))
+@functools.lru_cache(maxsize=64)
+def source_cache(title,kind,imdb,year,slot):
+    d=dict(title=title,type=kind,id=imdb,year=year)
     name=str(d['title'])[:150].strip()
     if not name:raise ValueError()
     imdb=d.get('id','')
@@ -110,6 +111,8 @@ def sources(d):
         if item:result.append(item)
     if not result:print('Sources error count',len(data),'rch',sum(bool(x.get('rch')) for x in data),flush=True)
     result.sort(key=lambda x:('перевірити' in x['label'],'· UA' not in x['label']))
+    if d['type']=='series':
+        result.sort(key=lambda x:not x['label'].startswith('Filmix'))
     return result
 def expand(x,label):
     result=[]
@@ -183,7 +186,31 @@ def resolve(key):
             with lock:dest=links.get(item['key'],'')
             item['identity']=hashlib.sha256(dest.encode()).hexdigest()[:20]
     return sorted(items,key=lambda v:v.get('button',False))[:500]
+@functools.lru_cache(maxsize=192)
+def cached_menu(key,slot):
+    return resolve(key)
+def menu(key):return cached_menu(key,int(time.time()/90))
+@functools.lru_cache(maxsize=256)
+def available(key,slot):
+    seen=set()
+    queue=[(key,0)]
+    deadline=time.monotonic()+24
+    for _ in range(6):
+        if not queue or time.monotonic()>deadline:break
+        k,depth=queue.pop(0)
+        with lock:url=links.get(k)
+        if not url or url in seen:continue
+        seen.add(url)
+        try:items=menu(k)
+        except AccountRequired:break
+        except Exception:continue
+        if any(v.get('src') for v in items):return True
+        if depth<4:
+            follow=[(v['key'],depth+1) for v in items if v.get('key') and not v.get('button')]
+            queue=follow[:2]+queue+follow[2:4]
+    return False
 attempts=collections.deque()
+probes=threading.BoundedSemaphore(4)
 jobs=threading.BoundedSemaphore(6)
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args):pass
@@ -198,15 +225,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Referrer-Policy','no-referrer')
         self.send_header('X-Content-Type-Options','nosniff')
         if self.path.startswith('/msx/'):self.send_header('Access-Control-Allow-Origin','*')
-        if cookie:self.send_header('Set-Cookie','xot='+SESSION+'; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=7776000')
         self.end_headers();self.wfile.write(data)
-    def auth(self):
-        return 'xot='+SESSION in self.headers.get('Cookie','').split('; ')
     def do_GET(self):
         path=urlsplit(self.path).path
         if path in ('/msx/start.json','/msx/menu.json'):return self.send(msx(path))
         if path in ('/','/cinema/','/cinema'):return self.send(Path(__file__).with_name('index.html').read_bytes(),200,'text/html')
-        if path=='/session':return self.send({'ok':self.auth()})
+        if path=='/session':return self.send({'ok':True})
         self.send({},404)
     def do_POST(self):
         if self.headers.get('Content-Type','').split(';')[0]!='application/json' or self.headers.get('Origin',BASE)!=BASE:return self.send({},403)
@@ -216,19 +240,23 @@ class Handler(BaseHTTPRequestHandler):
             d=json.loads(self.rfile.read(n))
             if not isinstance(d,dict):raise ValueError()
         except Exception:return self.send({},400)
-        if self.path=='/login':
-            with lock:
-                while attempts and attempts[0]<time.monotonic()-60:attempts.popleft()
-                if len(attempts)>=8:return self.send({},429)
-                ok=hmac.compare_digest(str(d.get('pin','')).encode(),PIN.encode())
-                if not ok:attempts.append(time.monotonic())
-            return self.send({'ok':ok},200 if ok else 401,cookie=ok)
-        if not self.auth():return self.send({},401)
+        if self.path not in ('/catalog','/sources','/check','/open'):return self.send({},404)
+        with lock:
+            now=time.monotonic()
+            while attempts and attempts[0]<now-60:attempts.popleft()
+            if len(attempts)>=180:return self.send({},429)
+            attempts.append(now)
+        if self.path=='/check':
+            key=d.get('key')
+            if not isinstance(key,str) or key not in links:return self.send({},410)
+            if not probes.acquire(False):return self.send({},503)
+            try:return self.send({'ok':available(key,int(time.time()/90))})
+            finally:probes.release()
         if not jobs.acquire(False):return self.send({},503)
         try:
             if self.path=='/catalog':result=catalog(d['type'],str(d.get('q',''))[:100],int(time.time()/1800),int(d.get('skip',0)),d.get('genre',''),d.get('sort','top'))
             elif self.path=='/sources':result=sources(d)
-            elif self.path=='/open':result=resolve(d['key'])
+            elif self.path=='/open':result=menu(d['key'])
             else:return self.send({},404)
         except AccountRequired:return self.send({},403)
         except MenuLoop:return self.send({},409)
@@ -237,6 +265,6 @@ class Handler(BaseHTTPRequestHandler):
             print('Gateway error',self.path if self.path in ('/sources','/catalog','/open') else 'other',report(e),flush=True)
             return self.send({'error':type(e).__name__},410 if str(e)=='expired' else 502)
         finally:jobs.release()
-        self.send(result)
+        return self.send(result)
 if __name__=='__main__':
     ThreadingHTTPServer(('127.0.0.1',int(os.environ.get('PORT','9099'))),Handler).serve_forever()
