@@ -10,12 +10,67 @@ LOCAL='http://127.0.0.1:19118'
 def msx(path):
     dest='link:'+BASE+'/cinema/'
     if path=='/msx/start.json':
-        return dict(name='XOT Cinema',version='1.4.0',parameter='menu:'+BASE+'/msx/menu.json')
+        return dict(name='XOT Cinema',version='1.5.0',parameter='menu:'+BASE+'/msx/menu.json')
     return dict(headline='XOT Cinema',action=dest,menu=[dict(label='XOT Cinema',action=dest)])
 from urllib.error import HTTPError
 import gzip
 CATALOG='https://cinemeta-catalogs.strem.io/top/catalog/'
 LEGACY='https://v3-cinemeta.strem.io/catalog/'
+UK={'tt0944947':'Гра престолів','tt0133093':'Матриця','tt0099785':'Сам удома','tt0903747':'Пуститися берега','tt0468569':'Темний лицар','tt1375666':'Початок','tt0816692':'Інтерстеллар','tt0111161':'Втеча з Шоушенка','tt0068646':'Хрещений батько','tt0120338':'Титанік','tt0110912':'Кримінальне чтиво','tt4574334':'Дивні дива','tt7366338':'Чорнобиль','tt5180504':'Відьмак'}
+uk_cache=collections.OrderedDict()
+lookup_lock=threading.Lock()
+retry_after=0
+def external(base,params):
+    req=Request(base+'?'+urlencode(params),headers={'User-Agent':'XOTCinema/1.5 (https://github.com/XOTT69/xot-online)','Accept':'application/json, application/sparql-results+json'})
+    with build_opener(NoRedirect).open(req,timeout=6) as r:
+        return json.loads(r.read(2000000))
+def names(ids):
+    global retry_after
+    if not isinstance(ids,list) or len(ids)>50 or any(not isinstance(i,str) or not re.fullmatch('tt[0-9]{5,12}',i) for i in ids):raise ValueError()
+    with lookup_lock:
+        missing=[i for i in set(ids) if i not in UK and i not in uk_cache]
+        if missing and time.monotonic()>retry_after:
+            query='SELECT ?id ?title WHERE { VALUES ?id { '+' '.join('"'+i+'"' for i in missing)+' } ?film wdt:P345 ?id ; rdfs:label ?title . FILTER(LANG(?title)="uk") }'
+            try:
+                rows=external('https://query.wikidata.org/sparql',dict(query=query,format='json'))['results']['bindings']
+                for i in missing:uk_cache[i]=''
+                for row in rows:
+                    i=row['id']['value']
+                    if i in missing:uk_cache[i]=row['title']['value'][:220]
+                while len(uk_cache)>5000:uk_cache.popitem(last=False)
+            except Exception as e:
+                print('Wikidata',report(e),flush=True)
+                retry_after=time.monotonic()+60
+        return {i:UK.get(i) or uk_cache.get(i) for i in ids if UK.get(i) or uk_cache.get(i)}
+@functools.lru_cache(maxsize=96)
+def more_titles(q,kind):
+    if not q or kind not in ('movie','series'):raise ValueError()
+    out=[]
+    if re.search('[а-яіїєґ]',q,re.I):
+        matches=external('https://www.wikidata.org/w/api.php',dict(action='wbsearchentities',search=q,language='uk',format='json',limit=15))['search']
+        ids=[m['id'] for m in matches if re.fullmatch('Q[0-9]+',m['id'])]
+        if not ids:return []
+        data=external('https://www.wikidata.org/w/api.php',dict(action='wbgetentities',ids='|'.join(ids),props='claims|labels',languages='uk|en',format='json'))['entities']
+        for entity in data.values():
+            try:
+                c=entity['claims']
+                types={p['mainsnak']['datavalue']['value']['id'] for p in c['P31']}
+                if not types.intersection({'Q5398426','Q1259759','Q581714'} if kind=='series' else {'Q11424','Q24869','Q202866','Q29168811','Q93204'}):continue
+                i=c['P345'][0]['mainsnak']['datavalue']['value']
+                if not re.fullmatch('tt[0-9]{5,12}',i):continue
+                labels=entity['labels']
+                uk=labels['uk']['value']
+                year=c['P577'][0]['mainsnak']['datavalue']['value']['time'][1:5] if c.get('P577') else ''
+                out.append(dict(type=kind,id=i,title=labels.get('en',{}).get('value') or uk,uk=uk,year=year,poster='https://images.metahub.space/poster/small/'+i+'/img'))
+            except (KeyError,TypeError,IndexError):continue
+    elif kind=='series':
+        for entry in external('https://api.tvmaze.com/search/shows',dict(q=q)):
+            m=entry['show']
+            i=(m.get('externals') or {}).get('imdb')
+            if i and re.fullmatch('tt[0-9]{5,12}',i):
+                out.append(dict(type=kind,id=i,title=m['name'],year=(m.get('premiered') or '')[:4],poster=(m.get('image') or {}).get('medium',''),genre=' · '.join((m.get('genres') or [])[:2]),credit=m.get('url','')))
+    return out
+
 def report(exc):
     cause=getattr(exc,'reason',None)
     return type(exc).__name__+' '+str(getattr(exc,'code',''))+' '+(type(cause).__name__ if cause else '')
@@ -250,7 +305,7 @@ class Handler(BaseHTTPRequestHandler):
             d=json.loads(self.rfile.read(n))
             if not isinstance(d,dict):raise ValueError()
         except Exception:return self.send({},400)
-        if self.path not in ('/catalog','/sources','/check','/open','/meta'):return self.send({},404)
+        if self.path not in ('/catalog','/sources','/check','/open','/meta','/names','/more'):return self.send({},404)
         with lock:
             now=time.monotonic()
             while attempts and attempts[0]<now-60:attempts.popleft()
@@ -265,6 +320,8 @@ class Handler(BaseHTTPRequestHandler):
         if not jobs.acquire(False):return self.send({},503)
         try:
             if self.path=='/catalog':result=catalog(d['type'],str(d.get('q',''))[:100],int(time.time()/1800),int(d.get('skip',0)),d.get('genre',''),d.get('sort','top'))
+            elif self.path=='/names':result=names(d['ids'])
+            elif self.path=='/more':result=more_titles(str(d['q']).strip()[:95],d['type'])
             elif self.path=='/meta':result=metadata(d['type'],d['id'],int(time.time()/86400))
             elif self.path=='/sources':result=sources(d)
             elif self.path=='/open':result=menu(d['key'])
