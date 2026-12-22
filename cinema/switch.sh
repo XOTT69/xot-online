@@ -103,18 +103,27 @@ stage=$(start xot-cinema-stage 19119)
 ready http://127.0.0.1:19119/msx/start.json 'XOT Cinema'
 python3 - <<'PY'
 from urllib.request import Request,urlopen
+from urllib.error import HTTPError
 import json
 base='http://127.0.0.1:19119'
 def post(path,data,cookie=''):
-    return urlopen(Request(base+path,json.dumps(data).encode(),{'Content-Type':'application/json','Cookie':cookie}),timeout=55)
+    print('Checking',path,data.get('type',''),flush=True)
+    try:return urlopen(Request(base+path,json.dumps(data).encode(),{'Content-Type':'application/json','Cookie':cookie}),timeout=55)
+    except HTTPError as e:
+        print('Failed',path,e.code,flush=True)
+        raise SystemExit(1)
 pin=open('cinema.env').readline().strip().split('=')[1]
 cookie=post('/login',{'pin':pin}).headers['Set-Cookie'].split(';')[0]
 for kind,imdb,name,year in [('movie','tt0133093','The Matrix',1999),('series','tt0903747','Breaking Bad',2008)]:
     items=json.load(post('/catalog',dict(type=kind),cookie))
     assert items, 'Empty catalog'
+    print('Catalog OK',kind,len(items),flush=True)
     sources=json.load(post('/sources',dict(type=kind,id=imdb,title=name,year=year),cookie))
     print(kind, len(items), 'titles, providers:',[x['label'] for x in sources],flush=True)
-    if not sources:raise RuntimeError('No compatible providers. Keeping AI.')
+    if not sources:
+        sources=json.load(post('/sources',dict(type=kind,title=name,year=year),cookie))
+        if not sources:raise SystemExit('No compatible providers. Keeping AI.')
+        print('Providers found by title:',len(sources),flush=True)
 PY
 d rm -f "$stage" >/dev/null
 stage=''
