@@ -93,4 +93,15 @@ class Playback(unittest.TestCase):
  def test_gate(self):
     with patch.object(s,'fetch',return_value='{"accsdb":true,"msg":"restricted"}'):
         self.assertRaises(s.AccountRequired,s.resolve,s.option('a','/lite/b')['key'])
+class NewFeatures(unittest.TestCase):
+ def test_meta(self):
+    with patch.object(s,'fetch',return_value='{"meta":{"imdbRating":"9.2","language":"Korean"}}'):
+        self.assertEqual(s.metadata('series','tt123456',1),dict(language='ko',rating='9.2'))
+    self.assertRaises(ValueError,s.metadata,'series','../',1)
+ def test_voice(self):
+    p=s.Options()
+    p.feed("""<div class="videos__button" data-json='{"method":"link","url":"/lite/a"}'>UATeam</div><div e="3" s="1" data-json='{"url":"https://example.org/test.mp4"}'>3 серия</div>""")
+    p.flush()
+    self.assertTrue(p.items[0]['button'])
+    self.assertEqual(p.items[1]['episode'],'3')
 if __name__=='__main__':unittest.main()
