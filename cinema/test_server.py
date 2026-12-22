@@ -58,15 +58,23 @@ class Test(unittest.TestCase):
  def test_empty(self):
     with patch.object(s,'fetch',return_value='[]'):
         self.assertEqual(s.sources({'title':'Test','type':'movie'}),[])
- def test_login(self):
+ def test_public(self):
     def request(path,body):
         a=s.Handler.__new__(s.Handler)
         a.path=path;a.headers={'Content-Type':'application/json','Content-Length':str(len(body))};a.rfile=io.BytesIO(body)
         a.send=lambda data,status=200,**kw:status
         return a.do_POST()
-    self.assertEqual(request('/login',b'{"pin":"12345678"}'),200)
-    self.assertEqual(request('/login',b'{"pin":"999"}'),401)
-    self.assertEqual(request('/catalog',b'{}'),401)
+    self.assertEqual(request('/login',b'{}'),404)
+    with patch.object(s,'catalog',return_value=[]):
+        self.assertEqual(request('/catalog',b'{"type":"movie"}'),200)
+ def test_source_filter(self):
+    k=s.option('film','/lite/mock')['key']
+    with patch.object(s,'menu',return_value=[]) as get:
+        self.assertFalse(s.available(k,1))
+        self.assertFalse(s.available(k,1))
+        self.assertEqual(get.call_count,1)
+    with patch.object(s,'menu',return_value=[{'src':'https://example.org/x.mp4'}]):
+        self.assertTrue(s.available(k,2))
 
 class Playback(unittest.TestCase):
  def redirect(self,path):
