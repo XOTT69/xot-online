@@ -226,7 +226,7 @@ function play(x,trail){focusBefore=document.activeElement;playing=JSON.stringify
 function stop(){playId++;if(engine){engine.destroy();engine=null}progress();playing=null;video.onerror=null;video.onloadedmetadata=null;video.pause();video.removeAttribute('src');video.load();video.hidden=true;if(focusBefore)focusBefore.focus()}
 video.onended=stop;setInterval(progress,15000);window.addEventListener('pagehide',progress);
 document.addEventListener('keydown',function(e){var k=e.keyCode,a=document.activeElement;if([27,461,10009,8].indexOf(k)>=0&&!(k===8&&a.tagName==='INPUT'&&a.value)){e.preventDefault();back();return}
- if(playing){if(k===13||k===32||k===179){e.preventDefault();if(video.paused)video.play();else video.pause()}if(k===37||k===39){e.preventDefault();video.currentTime=Math.max(0,video.currentTime+(k-38)*15)}return}
+ if(playing){if([13,32,179,37,39].indexOf(k)>=0)e.stopPropagation();if(k===13||k===32||k===179){e.preventDefault();if(video.paused)video.play();else video.pause()}if(k===37||k===39){e.preventDefault();video.currentTime=Math.max(0,video.currentTime+(k-38)*15)}return}
  if((k===37||k===39)&&a&&a.parentNode&&a.parentNode.className==='shelf'){
   e.preventDefault();var sibling=k===39?a.nextElementSibling:a.previousElementSibling;
   if(sibling){sibling.focus();sibling.scrollIntoView({block:'nearest',inline:'nearest'})}return}
@@ -236,6 +236,6 @@ document.addEventListener('keydown',function(e){var k=e.keyCode,a=document.activ
  ;[].forEach.call(document.querySelectorAll('button,input'),function(b){var t=b.getBoundingClientRect(),x=cx(t)-cx(r),y=cy(t)-cy(r),horizontal=k===37||k===39,d=horizontal?x:y,c=Math.abs(horizontal?y:x);
  if((k<39?-d:d)<5||horizontal&&c>Math.max(5,r.height*.45))return;
  var score=Math.abs(d)+c*(horizontal?2:.45);if(score<best){next=b;best=score}});
- if(next){next.focus();var box=next.getBoundingClientRect();if(!nav.contains(next)&&(box.top<nav.offsetHeight||box.bottom>innerHeight))next.scrollIntoView({block:'center'})}});
+ if(next){next.focus();var box=next.getBoundingClientRect();if(!nav.contains(next)&&(box.top<nav.offsetHeight||box.bottom>innerHeight))next.scrollIntoView({block:'center'})}},true);
 start()
 </script></html>
