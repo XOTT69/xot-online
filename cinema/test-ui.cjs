@@ -2,7 +2,7 @@ const vm=require('node:vm'),assert=require('node:assert/strict'),fs=require('nod
 const source=fs.readFileSync(__dirname+'/index.html','utf8').split('<script>')[1].split('</script>')[0];
 const map={},mem={},body=element('body');
 function element(type){
- const x={tagName:type.toUpperCase(),children:[],appendChild(c){this.children.push(c);c.parentNode=this},focus(){document.activeElement=this},querySelectorAll(t){return this.children.filter(c=>c.tagName===t.toUpperCase())},replaceChild(a,b){this.children[this.children.indexOf(b)]=a;a.parentNode=this},removeAttribute(){},pause(){},load(){},play(){return Promise.resolve()}};
+ const x={tagName:type.toUpperCase(),children:[],appendChild(c){this.children.push(c);c.parentNode=this},focus(){document.activeElement=this},contains(e){return this.children.includes(e)},querySelector(q){if(q==='.active')return this.children.find(x=>x.className==='active');return this.children.find(x=>x.tagName==='BUTTON')||this.children[0].querySelector(q)},querySelectorAll(t){return this.children.filter(c=>c.tagName===t.toUpperCase())},replaceChild(a,b){this.children[this.children.indexOf(b)]=a;a.parentNode=this},removeAttribute(){},pause(){},load(){},play(){return Promise.resolve()}};
  Object.defineProperty(x,'innerHTML',{set(){this.children=[]}});
  return x
 }
@@ -12,7 +12,11 @@ const ctx={document,window:{scrollTo(){},addEventListener(){}},localStorage:{get
 const tick=()=>new Promise(r=>setImmediate(r));
 (async()=>{
  vm.runInNewContext(source,ctx);await tick();
- assert.equal(ctx.tab,-1);assert.equal(ctx.main.children[0].className,'spot');ctx.home(0);await tick();assert.equal(ctx.rows.children.length,1);
+ assert.equal(ctx.tab,-1);assert.equal(ctx.main.children[0].className,'spot');const keys=k=>document.press({keyCode:k,preventDefault(){}});
+ keys(40);assert.equal(document.activeElement.textContent,'Фільми');
+ keys(38);assert.equal(document.activeElement.textContent,'Головна');
+ keys(39);assert.equal(document.activeElement.textContent,'▶  Відкрити');
+ ctx.home(0);await tick();assert.equal(ctx.rows.children.length,1);
  ctx.rows.children[0].onclick();assert.equal(ctx.current.title,'Dark');
  ctx.main.children.find(b=>b.textContent.includes('До обраного')).onclick();
  assert.equal(JSON.parse(mem.xot_fav).length,1);
@@ -50,6 +54,8 @@ const tick=()=>new Promise(r=>setImmediate(r));
  ctx.fetch=async()=>({ok:true,json:async()=>[other,russian,good]});
  ctx.play(first,['Filmix','MVO Ukr'],[first,other,russian]);ctx.video.onerror();await tick();
  assert.equal(ctx.video.src,good.src);assert.ok(ctx.failed(first.src));ctx.stop();
+ ctx.play(first,['Filmix','MVO Ukr'],[],true);await tick();
+ assert.equal(ctx.video.src,good.src);assert.equal(ctx.video.hidden,false);ctx.stop();
  ctx.providers=[];ctx.play(good,['Filmix','MVO Ukr'],[good,other,russian]);ctx.video.onerror();await tick();
  assert.equal(ctx.video.hidden,true);
  let button={isConnected:true,style:{},textContent:'Test'};
