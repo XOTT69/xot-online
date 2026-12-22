@@ -11,7 +11,7 @@ var SOURCES=[
  {id:'filmix',title:'Filmix',description:'Вибір озвучення та якості через Online MOD',mode:'external'},
  {id:'rezka2',title:'HDRezka',description:'Online MOD · доступ залежить від мережі',mode:'external'},
  {id:'kodik',title:'Kodik',description:'Online MOD · серіали',mode:'external'},
- {id:'cdnvideohub',title:'CDNVideoHub',description:'Online MOD',mode:'external'},
+ {id:'cdnvideohub',title:'CDNVideoHub',description:'Пошук за ID · без текстового пошуку',mode:'external'},
  {id:'anilibria2',title:'AniLibria',description:'Online MOD · аніме',mode:'external'},
  {id:'uafilm',title:'UAFILM',description:'UA · очікує API для Lampa',mode:'pending',domain:'uafilm.me'},
  {id:'uaserials',title:'UASerials',description:'UA · очікує API для Lampa',mode:'pending',domain:'uaserials.com'},
@@ -19,7 +19,24 @@ var SOURCES=[
 ];
 function notify(s){if(Lampa.Noty&&Lampa.Noty.show)Lampa.Noty.show(s);else console.log('[XOT]',s);}
 function title(c){return(c&&(c.title||c.name||c.original_title||c.original_name))||'';}
-function uniqueTitles(card){var result=[];function add(v){v=String(v||'').trim();if(v&&!result.some(function(x){return x.toLowerCase()===v.toLowerCase();}))result.push(v);}add(card.title);add(card.name);add(card.original_title);add(card.original_name);var alt=card.alternative_titles;if(alt&&Array.isArray(alt.results))alt.results.forEach(function(x){add(x.title||x.name);});return result;}
+function cleanCard(input){
+ var c=Object.assign({},input), ids=c.external_ids||{};
+ c.title=c.title||c.name||c.original_name||c.original_title;
+ c.original_title=c.original_title||c.original_name||'';
+ if(!c.imdb_id&&/^tt\d+$/.test(ids.imdb_id))c.imdb_id=ids.imdb_id;
+ if(!c.kinopoisk_id&&Number(ids.kinopoisk_id)>0)c.kinopoisk_id=Number(ids.kinopoisk_id);
+ return c;
+}
+function lampac(card,q,loose){
+ var movie=cleanCard(card);
+ Lampa.Activity.push({component:'lampac',url:'',title:'ХОТ · Lampac',movie:movie,
+  search:q||movie.title,search_one:movie.title,search_two:movie.original_title,page:1,clarification:!!loose});
+}
+function uniqueTitles(card){var result=[];function add(v){v=String(v||'').trim();if(v&&!result.some(function(x){return x.toLowerCase()===v.toLowerCase();}))result.push(v);}add(card.title);add(card.name);add(card.original_title);add(card.original_name);var alt=card.alternative_titles||{};
+ [alt,alt.results,alt.titles,card.translations&&card.translations.translations].forEach(function(list){
+  if(Array.isArray(list))list.forEach(function(x){if(!x)return;var m=x.data||x;add(typeof m==='string'?m:m.title||m.name);});
+ });
+ return result;}
 function unwrap(value){if(!value||typeof value!=='object')return null;var candidates=[value.card,value.movie,value.data&&value.data.movie,value.data&&value.data.card,value.object&&value.object.card,value.object&&value.object.movie,value.data,value];for(var i=0;i<candidates.length;i++)if(candidates[i]&&title(candidates[i]))return candidates[i];return null;}
 function activeCard(){try{var a=Lampa.Activity&&Lampa.Activity.active&&Lampa.Activity.active();return unwrap(a)||unwrap(a&&a.params)||null;}catch(e){return null;}}
 function cardOf(e){return unwrap(e)||activeCard();}
@@ -39,7 +56,8 @@ function select(items,heading,done){
  }catch(error){console.error('[XOT] select',error);notify('ХОТ: помилка відкриття меню');}
 }
 function modReady(){try{return !!(Lampa.SettingsApi&&Lampa.SettingsApi.getComponent&&Lampa.SettingsApi.getComponent('online_mod'))||window.__XOT_MOD_LOADED===true;}catch(e){return window.__XOT_MOD_LOADED===true;}}
-function launchBalancer(card,src,query){
+function launchBalancer(card,src,query,loose){
+ card=cleanCard(card);
  if(!Lampa.Activity||!Lampa.Activity.push)return notify('ХОТ: Online MOD не підтримується цією версією Lampa');
  storageSet('online_mod_balanser',src.id);
  // The upstream module can override the selected source with a saved per-film balancer.
@@ -51,17 +69,18 @@ function launchBalancer(card,src,query){
   }
  }catch(e){console.warn('[XOT] preference',e);}
 
- try{var q=query||title(card);Lampa.Activity.push({url:'',title:'ХОТ · '+src.title,component:'online_mod',search:q,search_one:q,search_two:card.original_title||card.original_name||'',movie:card,page:1});}
+ try{var q=query||title(card);Lampa.Activity.push({url:'',title:'ХОТ · '+src.title,component:'online_mod',clarification:!!loose,search:q,search_one:q,search_two:card.original_title||card.original_name||'',movie:card,page:1});}
  catch(e){console.error('[XOT]',e);notify('ХОТ: не вдалося відкрити '+src.title);}
 }
-function external(card,src,query){
- if(modReady())return launchBalancer(card,src,query);
- pending={card:card,source:src,query:query};
+function external(card,src,query,loose){
+ if(src.id==='lampac')return lampac(card,query,loose);
+ if(modReady())return launchBalancer(card,src,query,loose);
+ pending={card:card,source:src,query:query,loose:loose};
  if(loading)return notify('ХОТ: зовнішній модуль завантажується');
  function load(){
   loading=true;notify('ХОТ: завантажуємо Online MOD...');
   var script=document.createElement('script');script.src=MOD_URL;script.async=true;
-  script.onload=function(){loading=false;if(!modReady()){pending=null;return notify('ХОТ: Online MOD не ініціалізувався');}window.__XOT_MOD_LOADED=true;var selected=pending;pending=null;if(selected)launchBalancer(selected.card,selected.source,selected.query);};
+  script.onload=function(){loading=false;if(!modReady()){pending=null;return notify('ХОТ: Online MOD не ініціалізувався');}window.__XOT_MOD_LOADED=true;var selected=pending;pending=null;if(selected)launchBalancer(selected.card,selected.source,selected.query,selected.loose);};
   script.onerror=function(){loading=false;pending=null;notify('ХОТ: не вдалося завантажити Online MOD');};
   (document.head||document.documentElement).appendChild(script);
  }
@@ -73,16 +92,19 @@ function external(card,src,query){
  });
 }
 function chooseQuery(card,source){
- var candidates=[];
- function add(value,label){value=String(value||'').trim();if(value&&!candidates.some(function(c){return c.query.toLowerCase()===value.toLowerCase();}))candidates.push({title:value,subtitle:label,query:value});}
- add(card.title||card.name,'Назва у Lampa');
- add(card.original_title||card.original_name,'Оригінальна назва');
- if(card.alternative_titles&&card.alternative_titles.results)card.alternative_titles.results.slice(0,6).forEach(function(v){add(v.title,'Альтернативна назва');});
- // Filmix and Rezka search local catalogs; an English title often yields fewer matches.
- // Offer all known titles, but do not claim one query will work for every provider.
- if(candidates.length<=1)return external(card,source,title(card));
- candidates.push({title:'Допомога з пошуком',subtitle:'Чому джерело може не знаходити відео',query:'__help__'});
- select(candidates,'ХОТ · '+source.title+' · Варіант пошуку',function(selected){if(selected&&selected.query){if(selected.query==='__help__')return showHelp(source);external(card,source,selected.query);}});
+ if(source.id==='cdnvideohub')return external(card,source,title(card),false);
+ var candidates=[{title:'Автоматично · '+title(card),subtitle:'З урахуванням ID і року',query:title(card)}];
+ uniqueTitles(card).slice(0,12).forEach(function(q){
+  candidates.push({title:q,subtitle:'Уточнити пошук за назвою',query:q,loose:true});
+ });
+ if(Lampa.Input&&Lampa.Input.edit)candidates.push({title:'Ввести іншу назву',manual:true});
+ select(candidates,'ХОТ · '+source.title,function(choice){
+  if(!choice)return;
+  if(choice.manual)return Lampa.Input.edit({title:'Назва фільму або серіалу',value:title(card)},function(v){
+   var q=String(v||'').trim().slice(0,160);if(q)external(card,source,q,true);
+  });
+  if(choice.query)external(card,source,choice.query,choice.loose);
+ });
 }
 function showHelp(source){
  var info=source.id==='rezka2'?'HDRezka може не відповідати на запити із Safari через обмеження мережі або браузера. Це не означає, що зник інтернет. Спробуй інше джерело або Lampa Android.':'Пошук залежить від API джерела. Спробуй оригінальну чи альтернативну назву.';
@@ -140,8 +162,8 @@ function filmixRequest(action,opts){
   .then(function(r){return r.json().then(function(body){if(!r.ok||body.error)throw Error(body.error||'API '+r.status);return body;});});
 }
 function filmixMatched(item,card){
- var titles=uniqueTitles(card).map(function(x){return x.toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();});
- var values=[item.title,item.original_title].filter(Boolean).map(function(x){return x.toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();});
+ var titles=uniqueTitles(card).map(function(x){return x.toLowerCase().replace(/[\s\u2010-\u2027'".,:!?()\[\]_-]+/g,' ').trim();});
+ var values=[item.title,item.original_title].filter(Boolean).map(function(x){return x.toLowerCase().replace(/[\s\u2010-\u2027'".,:!?()\[\]_-]+/g,' ').trim();});
  var date=String(card.release_date||card.first_air_date||'').slice(0,4),year=String(item.year||'');
  if(date&&year&&Math.abs(Number(date)-Number(year))>1)return false;
  return titles.some(function(t){return values.some(function(v){return t===v||(t.length>5&&v.length>5&&(t.indexOf(v)!==-1||v.indexOf(t)!==-1));});});
@@ -152,6 +174,7 @@ function registerScreen(){
  window.__XOT_COMPONENT_READY__=true;
  Lampa.Component.add('xot_online',function(params){
   var $=window.jQuery,card=params.movie||{},root=$('<div class="xot-screen" style="padding:1.2em 2em 3em;min-height:70vh;overflow:auto;max-height:85vh"></div>');
+  var catalogStatus='Завантажити список підключених джерел';
   var destroyed=false,started=false,serial=0,filmix=[],catalog=[],apiProviders=[],filmixLoading=false,catalogLoading=false,errorFilmix='',view='home',selected=null,lastFocus=null,pairing=null,streamChoice={season:null,episode:null,voice:null};
   function text(s){return String(s==null?'':s);}
   function readableError(code){var errors={filmix_unavailable:'Не вдалося з’єднатися з Filmix API через HTTPS',filmix_timeout:'Filmix API не відповів вчасно',filmix_http_401:'Filmix відхилив авторизацію пристрою',filmix_http_403:'Доступ до Filmix API обмежено',filmix_http_404:'Адреса Filmix API змінилася',filmix_https_required:'Безпечне HTTPS-з’єднання недоступне',filmix_invalid_json:'Filmix повернув невідомий формат відповіді'};return errors[code]||code||'невідома помилка';}
@@ -220,9 +243,10 @@ function registerScreen(){
    if(view==='pair')return drawPair();
    if(view==='tools')return toolsView();
    header('Обери джерело — пошук і перегляд усередині Lampa');
-   section('Онлайн-джерела','Адаптери з перевіреною в lampa69 інтеграцією Online MOD; їхня фактична доступність залежить від мережі й акаунтів');
+   if(window.lampac_plugin)line('Lampac · усі джерела','Пошук на сервері · фільми, серіали, озвучення',function(){chooseQuery(card,{id:'lampac',title:'Lampac'});});
+   section('Онлайн-джерела','Online MOD · доступність залежить від джерела');
    SOURCES.filter(function(s){return s.mode==='external';}).forEach(function(source){
-    line(source.title,source.description+' · відкрити пошук',function(){external(card,source,title(card));});
+    line(source.title,source.description+' · відкрити пошук',function(){chooseQuery(card,source);});
    });
    section('Незалежний пошук','Власний API — лише коли повертає справжнє відео, без переходу на вебсайти');
    if(catalogLoading)line('Шукаємо у підключених API…','Результати з’являться нижче',function(){});
@@ -231,8 +255,7 @@ function registerScreen(){
      [item.translation,item.quality,item.season?'S'+item.season+'E'+(item.episode||1):''].filter(Boolean).join(' · '),
      function(){play(item);});
    });
-   if(!catalogLoading&&!catalog.length)line('Поки немає прямих потоків',
-    'Незалежні джерела без налаштованого API не видають фальшиві результати',function(){view='tools';render();});
+   if(!catalogLoading&&!catalog.length)line('Перевірити додаткові API',catalogStatus,function(){catalogLookup();});
    line('Filmix · незалежний пошук (експеримент)',filmix.length?'Знайдено: '+filmix.length:'Окремо від Online MOD, може бути недоступний',function(){
     view='tools';render();if(!filmix.length)filmixLookup();
    });
@@ -336,7 +359,7 @@ function registerScreen(){
   function filmixLookup(){
    filmixLoading=true;filmix=[];errorFilmix='';render();
    var token=++serial;
-   var titles=uniqueTitles(card).slice(0,3);
+   var titles=uniqueTitles(card).slice(0,5);
    Promise.all(titles.map(function(name){return filmixRequest('search',{title:name}).then(function(r){return {results:r.results||[]};}).catch(function(e){return {error:e.message};});}))
     .then(function(groups){
      if(destroyed||token!==serial)return;
@@ -353,13 +376,13 @@ function registerScreen(){
    if(card.release_date||card.first_air_date)p.set('year',String(card.release_date||card.first_air_date).slice(0,4));
    if(card.id)p.set('tmdb_id',String(card.id));
    fetch(API_BASE+'/api/search?'+p.toString()).then(function(r){return r.json();}).then(function(j){
-    if(destroyed)return;catalog=playerItems(j.results||[]);catalogLoading=false;render();
-   }).catch(function(){if(destroyed)return;catalog=[];catalogLoading=false;render();});
+    if(destroyed)return;catalogStatus=j.error?'Помилка API':(j.configured_providers||[]).length?'Збігів немає · повторити':'Додаткові API не підключено';catalog=playerItems(j.results||[]);catalogLoading=false;render();
+   }).catch(function(){if(destroyed)return;catalogStatus='Немає з’єднання · повторити';catalog=[];catalogLoading=false;render();});
   }
   this.create=function(){return root;};
   this.render=function(){return root;};
   this.start=function(){
-   if(!started){started=true;catalogLookup();}
+   if(!started){started=true;render();}
    if(Lampa.Controller&&Lampa.Controller.add){
     Lampa.Controller.add('content',{toggle:function(){focus();},up:function(){if(window.Navigator)Navigator.move('up');},down:function(){if(window.Navigator)Navigator.move('down');},left:function(){Lampa.Controller.toggle('menu');},right:function(){if(window.Navigator)Navigator.move('right');},back:this.back});
     Lampa.Controller.toggle('content');
