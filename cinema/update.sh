@@ -9,7 +9,7 @@ connect(){ ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=5 -o IdentitiesO
 remote=$(connect 'umask 077; mktemp -d /tmp/xot-cinema.XXXXXXXX')
 [[ "$remote" =~ ^/tmp/xot-cinema\.[a-zA-Z0-9]+$ ]]
 COPYFILE_DISABLE=1 tar --no-xattrs -czf - server.py index.html | connect "tar xzf - -C '$remote'"
-connect "cd '$remote' && bash -se" <<'REMOTE' | tee update12.log
+connect "cd '$remote' && bash -se" <<'REMOTE' | tee update13.log
 set -euo pipefail
 umask 077
 d(){ sudo -n docker "$@" </dev/null; }
@@ -21,37 +21,20 @@ chmod 644 server.py index.html
 cat > verify.py <<'PY'
 import server as s,concurrent.futures as cf
 def inspect_source(x):
-    seen=set()
-    todo=[(x,0)]
-    last='empty'
-    for i in range(6):
-        if not todo:break
-        row,level=todo.pop(0)
-        url=s.links[row['key']]
-        if url in seen:continue
-        seen.add(url)
-        try:opts=s.resolve(row['key'])
-        except Exception as e:
-            last=s.report(e)
-            continue
-        if any(a.get('src') for a in opts):
-            print('HTTPS URL',x['label'],'steps',level+1,flush=True)
-            return True
-        if level<4:
-            todo=[(a,level+1) for a in opts if a.get('key') and not a.get('button') and s.links[a['key']] not in seen][:3]+todo
-    print('No URL',x['label'],last,flush=True)
-    return False
+    ok=s.available(x['key'],1)
+    print('HTTPS URL' if ok else 'Hidden',x['label'],flush=True)
+    return ok
 for kind,name,imdb,year in [('movie','The Matrix','tt0133093',1999),('series','Breaking Bad','tt0903747',2008)]:
     print('Checking',kind,flush=True)
     sources=s.sources(dict(type=kind,title=name,id=imdb,year=year))
     with cf.ThreadPoolExecutor(4) as pool:
-        hits=list(pool.map(inspect_source,sources[:4]))
-        if not any(hits):hits+=list(pool.map(inspect_source,sources[4:9]))
+        hits=list(pool.map(inspect_source,sources[:8]))
+        if not any(hits):hits+=list(pool.map(inspect_source,sources[8:14]))
     if not any(hits):raise SystemExit('No HTTPS URL. Live version preserved.')
 PY
 chmod 644 verify.py
-echo 'XOT Cinema 1.2 • testing on Oracle'
-d run --rm --network host --read-only --user 65534:65534 --cap-drop ALL --memory=256m --cpus=.5 -v "$PWD:/verify:ro" -e CINEMA_PIN=00000000 -e PUBLIC_URL=https://example.org "$image" python -B /verify/verify.py
+echo 'XOT Cinema 1.3 • testing on Oracle'
+d run --rm --network host --read-only --user 65534:65534 --cap-drop ALL --memory=256m --cpus=.5 -v "$PWD:/verify:ro" -e PUBLIC_URL=https://example.org "$image" python -B /verify/verify.py
 backup=$(mktemp -d "$(dirname "$app")/backup.XXXXXXXX")
 cp "$app/server.py" "$app/index.html" "$backup/"
 echo "Backup $backup"
@@ -67,9 +50,9 @@ trap 'exit 1' HUP INT TERM
 for f in index.html server.py;do install -m644 "$f" "$app/$f.new"; mv "$app/$f.new" "$app/$f";done
 d restart xot-cinema
 for n in $(seq 1 20); do
- if curl -fsS --max-time 3 http://127.0.0.1:9099/cinema/ -o checked.html 2>/dev/null && cmp -s index.html checked.html; then
+ if curl -fsS --max-time 3 http://127.0.0.1:9099/cinema/ -o checked.html 2>/dev/null && cmp -s index.html checked.html && curl -s --max-time 4 -H 'Content-Type: application/json' -d '{"key":"invalid"}' -o /dev/null -w '%{http_code}' http://127.0.0.1:9099/check | grep 410; then
   trap - EXIT HUP INT TERM
-  echo 'XOT Cinema 1.2 OK'
+  echo 'XOT Cinema 1.3 OK'
   exit 0
  fi
  sleep 1
